@@ -130,12 +130,22 @@ impl DockState {
             }
             NiriEvent::WorkspacesChanged(ws) => self.workspaces = ws,
             NiriEvent::WorkspaceActivated { id, focused } => {
+                let target_output = self
+                    .workspaces
+                    .iter()
+                    .find(|w| w.id == id)
+                    .and_then(|w| w.output.clone());
                 for ws in &mut self.workspaces {
                     if ws.id == id {
                         ws.is_active = true;
                         ws.is_focused = focused;
-                    } else if focused {
-                        ws.is_focused = false;
+                    } else {
+                        if target_output.is_none() || ws.output == target_output {
+                            ws.is_active = false;
+                        }
+                        if focused {
+                            ws.is_focused = false;
+                        }
                     }
                 }
             }
@@ -156,9 +166,20 @@ impl DockState {
             .map(|i| (i.app_id.to_ascii_lowercase(), i.bounce_start))
             .collect();
 
+        let ws_idx_map: HashMap<u64, u8> = self.workspaces.iter().map(|ws| (ws.id, ws.idx)).collect();
+        let mut sorted_windows: Vec<&NiriWindow> = self.windows.iter().collect();
+        sorted_windows.sort_by_key(|w| {
+            let ws_idx = w
+                .workspace_id
+                .and_then(|id| ws_idx_map.get(&id).copied())
+                .unwrap_or(u8::MAX);
+            let pos = w.layout.pos_in_scrolling_layout.unwrap_or([usize::MAX, usize::MAX]);
+            (ws_idx, pos[0], pos[1], w.id)
+        });
+
         let mut grouped: HashMap<String, Vec<(u64, bool)>> = HashMap::new();
         let mut order_running: Vec<String> = Vec::new();
-        for w in &self.windows {
+        for w in sorted_windows {
             let Some(app_id) = w.app_id.as_ref().filter(|s| !s.is_empty()) else {
                 continue;
             };
@@ -169,11 +190,29 @@ impl DockState {
             grouped.entry(key).or_default().push((w.id, w.is_focused));
         }
 
+        let pinned_apps = self.config.pinned_apps.clone();
         let mut new_items = Vec::new();
         let mut seen_keys = Vec::new();
 
-        // 1. Pinned apps first
-        let pinned_apps = self.config.pinned_apps.clone();
+        // 1. Opened windows/apps first, ordered left-to-right
+        for app_id in order_running {
+            let key = app_id.to_ascii_lowercase();
+            if seen_keys.contains(&key) {
+                continue;
+            }
+            seen_keys.push(key.clone());
+            let is_pinned = pinned_apps.iter().any(|p| p.eq_ignore_ascii_case(&app_id));
+            let item = self.make_item(
+                &app_id,
+                is_pinned,
+                grouped.get(&key).map(|v| v.as_slice()).unwrap_or(&[]),
+                prev_scales.get(&key).copied().unwrap_or(1.0),
+                prev_bounces.get(&key).copied().flatten(),
+            );
+            new_items.push(item);
+        }
+
+        // 2. Pinned apps that are not currently open
         for pinned_id in &pinned_apps {
             let key = pinned_id.to_ascii_lowercase();
             if seen_keys.contains(&key) {
@@ -183,24 +222,7 @@ impl DockState {
             let item = self.make_item(
                 pinned_id,
                 true,
-                grouped.get(&key).map(|v| v.as_slice()).unwrap_or(&[]),
-                prev_scales.get(&key).copied().unwrap_or(1.0),
-                prev_bounces.get(&key).copied().flatten(),
-            );
-            new_items.push(item);
-        }
-
-        // 2. Unpinned running apps
-        for app_id in order_running {
-            let key = app_id.to_ascii_lowercase();
-            if seen_keys.contains(&key) {
-                continue;
-            }
-            seen_keys.push(key.clone());
-            let item = self.make_item(
-                &app_id,
-                false,
-                grouped.get(&key).map(|v| v.as_slice()).unwrap_or(&[]),
+                &[],
                 prev_scales.get(&key).copied().unwrap_or(1.0),
                 prev_bounces.get(&key).copied().flatten(),
             );
@@ -259,8 +281,7 @@ impl DockState {
             VisibilityMode::AlwaysShow => false,
             VisibilityMode::AutoHide => true,
             VisibilityMode::SmartHide => {
-                // Hide when the active workspace has at least one non-floating window
-                // (in niri's tiling layout, tiled windows span the full height down to the bottom).
+                // Hide when the active workspace has at least one window.
                 let active_ws_ids: Vec<u64> = self
                     .workspaces
                     .iter()
@@ -271,10 +292,9 @@ impl DockState {
                     return !self.windows.is_empty();
                 }
                 self.windows.iter().any(|w| {
-                    !w.is_floating
-                        && w.workspace_id
-                            .map(|ws_id| active_ws_ids.contains(&ws_id))
-                            .unwrap_or(false)
+                    w.workspace_id
+                        .map(|ws_id| active_ws_ids.contains(&ws_id))
+                        .unwrap_or(false)
                 })
             }
         }
@@ -305,15 +325,15 @@ impl DockState {
 
         let mut total_width = PILL_PAD_X * 2.0;
         let mut has_divider = false;
-        let mut saw_pinned = false;
+        let mut saw_open = false;
 
         // First pass: update each icon's scale and compute total width
         let item_count = self.items.len();
         let mut approx_x = self.surface_width * 0.5 - self.pill_width_smoothed * 0.5 + PILL_PAD_X;
         for (idx, item) in self.items.iter_mut().enumerate() {
-            if item.pinned {
-                saw_pinned = true;
-            } else if saw_pinned && !has_divider {
+            if !item.window_ids.is_empty() {
+                saw_open = true;
+            } else if saw_open && !has_divider {
                 has_divider = true;
                 approx_x += DIVIDER_GAP;
                 total_width += DIVIDER_GAP;
@@ -368,14 +388,14 @@ impl DockState {
 
         // Second pass: place icons accurately inside the pill
         let mut cursor_x = pill_x + PILL_PAD_X;
-        let mut passed_pinned = false;
+        let mut passed_open = false;
         let mut added_div = false;
         let mut new_hovered: Option<usize> = None;
 
         for (idx, item) in self.items.iter_mut().enumerate() {
-            if item.pinned {
-                passed_pinned = true;
-            } else if passed_pinned && !added_div {
+            if !item.window_ids.is_empty() {
+                passed_open = true;
+            } else if passed_open && !added_div {
                 added_div = true;
                 cursor_x += DIVIDER_GAP;
             }
@@ -648,13 +668,13 @@ impl DockState {
         renderer.draw_glass_pill(vp, pill, radius, SHADOW_PAD, &colors);
 
         let icon_size = self.config.icon_size;
-        let mut saw_pinned = false;
+        let mut saw_open = false;
         let mut drew_divider = false;
 
         for item in &self.items {
-            if item.pinned {
-                saw_pinned = true;
-            } else if saw_pinned && !drew_divider {
+            if !item.window_ids.is_empty() {
+                saw_open = true;
+            } else if saw_open && !drew_divider {
                 drew_divider = true;
                 let w = icon_size * item.scale;
                 let div_x = item.center_x - w * 0.5 - DIVIDER_GAP * 0.65;

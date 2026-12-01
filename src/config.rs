@@ -5,8 +5,10 @@ use std::path::PathBuf;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ThemePreset {
+    Liquid,
     LiquidLight,
     LiquidDark,
+    Blur,
     TotalDark,
     TotalLight,
 }
@@ -14,8 +16,10 @@ pub enum ThemePreset {
 impl ThemePreset {
     pub fn as_str(&self) -> &'static str {
         match self {
+            ThemePreset::Liquid => "liquid",
             ThemePreset::LiquidLight => "liquid-light",
             ThemePreset::LiquidDark => "liquid-dark",
+            ThemePreset::Blur => "blur",
             ThemePreset::TotalDark => "total-dark",
             ThemePreset::TotalLight => "total-light",
         }
@@ -23,10 +27,12 @@ impl ThemePreset {
 
     pub fn from_name(s: &str) -> Option<Self> {
         match s.trim().to_ascii_lowercase().as_str() {
+            "liquid" | "clear" | "transparent" => Some(ThemePreset::Liquid),
             "liquid-light" | "liquid_light" | "liquid light" | "ll" => {
                 Some(ThemePreset::LiquidLight)
             }
             "liquid-dark" | "liquid_dark" | "liquid dark" | "ld" => Some(ThemePreset::LiquidDark),
+            "blur" | "blure" | "frosted" => Some(ThemePreset::Blur),
             "total-dark" | "total_dark" | "total dark" | "dark" | "td" => {
                 Some(ThemePreset::TotalDark)
             }
@@ -85,7 +91,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             theme: ThemePreset::LiquidDark,
-            visibility: VisibilityMode::SmartHide,
+            visibility: VisibilityMode::AlwaysShow,
             icon_size: 48.0,
             magnification_enabled: true,
             magnification_scale: 1.55,
@@ -163,6 +169,40 @@ pub struct ThemeColors {
 impl ThemePreset {
     pub fn colors(self) -> ThemeColors {
         match self {
+            ThemePreset::Liquid => ThemeColors {
+                bg: [0.95, 0.97, 1.0, 0.08],
+                bg_top: [1.0, 1.0, 1.0, 0.13],
+                border_top: [0.0, 0.0, 0.0, 0.0],
+                border_bottom: [0.0, 0.0, 0.0, 0.0],
+                inner_glow: [0.0, 0.0, 0.0, 0.0],
+                shadow_alpha: 0.16,
+                divider: [1.0, 1.0, 1.0, 0.24],
+                dot_inactive: [1.0, 1.0, 1.0, 0.55],
+                dot_active: [1.0, 1.0, 1.0, 0.96],
+                tooltip_bg: [0.10, 0.11, 0.15, 0.65],
+                tooltip_border: [0.0, 0.0, 0.0, 0.0],
+                tooltip_text: [0.98, 0.98, 1.0, 1.0],
+                menu_bg: [0.10, 0.11, 0.15, 0.76],
+                menu_hover: [1.0, 1.0, 1.0, 0.16],
+                is_glass: 1.0,
+            },
+            ThemePreset::Blur => ThemeColors {
+                bg: [0.10, 0.12, 0.17, 0.64],
+                bg_top: [0.18, 0.21, 0.28, 0.70],
+                border_top: [1.0, 1.0, 1.0, 0.22],
+                border_bottom: [1.0, 1.0, 1.0, 0.08],
+                inner_glow: [0.85, 0.90, 1.0, 0.08],
+                shadow_alpha: 0.44,
+                divider: [1.0, 1.0, 1.0, 0.24],
+                dot_inactive: [1.0, 1.0, 1.0, 0.48],
+                dot_active: [1.0, 1.0, 1.0, 0.96],
+                tooltip_bg: [0.12, 0.14, 0.20, 0.84],
+                tooltip_border: [1.0, 1.0, 1.0, 0.18],
+                tooltip_text: [0.96, 0.97, 1.0, 1.0],
+                menu_bg: [0.12, 0.14, 0.20, 0.90],
+                menu_hover: [1.0, 1.0, 1.0, 0.16],
+                is_glass: 2.0,
+            },
             ThemePreset::LiquidLight => ThemeColors {
                 bg: [0.94, 0.96, 1.0, 0.34],
                 bg_top: [1.0, 1.0, 1.0, 0.52],

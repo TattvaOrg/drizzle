@@ -22,11 +22,15 @@ pub enum Commands {
     /// Run the Wayland dock daemon in the foreground
     Daemon,
 
-    /// Switch to a Liquid Glass theme variant (light or dark)
+    /// Switch to pure transparent Liquid theme (or pass 'light' / 'dark')
     Liquid {
-        #[arg(value_name = "VARIANT", help = "light or dark")]
-        variant: String,
+        #[arg(value_name = "VARIANT", help = "optional: light or dark")]
+        variant: Option<String>,
     },
+
+    /// Switch to frosted Blur theme
+    #[command(visible_alias = "blure")]
+    Blur,
 
     /// Switch to Total Dark theme
     Dark,
@@ -34,7 +38,7 @@ pub enum Commands {
     /// Switch to Total Light theme
     Light,
 
-    /// Set theme by name (liquid-light, liquid-dark, total-dark, total-light)
+    /// Set theme by name (liquid, liquid-light, liquid-dark, blur, total-dark, total-light)
     Theme {
         #[arg(value_name = "NAME")]
         name: String,
@@ -128,17 +132,20 @@ pub fn run() -> Result<(), String> {
         Commands::Daemon => wayland::run_daemon(),
 
         Commands::Liquid { variant } => {
-            let theme = match variant.trim().to_ascii_lowercase().as_str() {
-                "light" | "l" => ThemePreset::LiquidLight,
-                "dark" | "d" => ThemePreset::LiquidDark,
-                other => {
+            let theme = match variant.as_deref().map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+                None => ThemePreset::Liquid,
+                Some("light" | "l") => ThemePreset::LiquidLight,
+                Some("dark" | "d") => ThemePreset::LiquidDark,
+                Some(other) => {
                     return Err(format!(
-                        "unknown liquid variant '{other}': expected 'light' or 'dark'"
+                        "unknown liquid variant '{other}': omit for pure liquid, or use 'light' / 'dark'"
                     ))
                 }
             };
             apply_theme(theme)
         }
+
+        Commands::Blur => apply_theme(ThemePreset::Blur),
 
         Commands::Dark => apply_theme(ThemePreset::TotalDark),
         Commands::Light => apply_theme(ThemePreset::TotalLight),
@@ -146,7 +153,7 @@ pub fn run() -> Result<(), String> {
         Commands::Theme { name } => {
             let theme = ThemePreset::from_name(&name).ok_or_else(|| {
                 format!(
-                    "unknown theme '{name}': expected liquid-light, liquid-dark, total-dark, or total-light"
+                    "unknown theme '{name}': expected liquid, liquid-light, liquid-dark, blur, total-dark, or total-light"
                 )
             })?;
             apply_theme(theme)
