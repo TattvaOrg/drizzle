@@ -5,9 +5,11 @@ A lightweight, low-RAM, macOS-inspired Liquid Glass dock for Wayland, built in R
 ## Features
 
 - **Ultra-Low Memory Footprint**: Built directly on `smithay-client-toolkit`, `wayland-egl`, and OpenGL ES 2.0 (`glow`), avoiding heavy GUI toolkits or JavaScript runtimes.
-- **Four Built-In Themes**:
+- **Six Built-In Themes**:
+  - `liquid` (Pure transparent liquid dock with zero edge lights or borders)
   - `liquid-light` (Ultraclear bright frosted glass with directional specular rim and inner edge refraction)
   - `liquid-dark` (Ultraclear smoked dark glass with translucent rim highlight)
+  - `blur` (Frosted blurred dark glass with subtle micro-grain)
   - `total-dark` (Solid deep obsidian matte dock)
   - `total-light` (Solid crisp alabaster light dock)
 - **macOS-Style Smooth Animations**:
@@ -60,13 +62,15 @@ Both modes install `drizzle` to `~/.local/bin/drizzle` and enable `drizzle.servi
 
 ```text
 drizzle -h                   Show help and all commands
+drizzle liquid               Switch to pure transparent Liquid theme (no edge lights)
 drizzle liquid light         Switch to Liquid Glass Light theme
 drizzle liquid dark          Switch to Liquid Glass Dark theme
+drizzle blur                 Switch to frosted Blur theme
 drizzle dark                 Switch to Total Dark theme
 drizzle light                Switch to Total Light theme
+drizzle always-show          Keep the dock always visible (default)
+drizzle smart-hide           Enable smart auto-hide (hides when a window is open)
 drizzle autohide             Enable auto-hide mode
-drizzle smart-hide           Enable smart auto-hide (default)
-drizzle always-show          Keep the dock always visible
 drizzle size <px>            Set base icon size (28 - 96)
 drizzle magnify <scale|off>  Set magnification scale (e.g. 1.55) or off
 drizzle bounce <on|off>      Toggle launch bounce animation
@@ -90,7 +94,7 @@ Configuration is stored in `~/.config/drizzle/config.toml` and updates automatic
 
 ```toml
 theme = "liquid-dark"
-visibility = "smart-hide"
+visibility = "always-show"
 icon_size = 48.0
 magnification_enabled = true
 magnification_scale = 1.55

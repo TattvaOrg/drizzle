@@ -7,6 +7,11 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct NiriWindowLayout {
+    pub pos_in_scrolling_layout: Option<[usize; 2]>,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct NiriWindow {
     pub id: u64,
@@ -15,6 +20,8 @@ pub struct NiriWindow {
     pub workspace_id: Option<u64>,
     pub is_focused: bool,
     pub is_floating: bool,
+    #[serde(default)]
+    pub layout: NiriWindowLayout,
 }
 
 #[derive(Debug, Clone, Deserialize)]

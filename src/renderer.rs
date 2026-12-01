@@ -66,20 +66,27 @@ void main() {
 
     // Liquid glass specular sheen & inner edge refraction
     if (u_is_glass > 0.5) {
-        float sheen = exp(-pow((ny - 0.16) * 4.5, 2.0)) * 0.16;
+        float sheen = exp(-pow((ny - 0.16) * 4.5, 2.0)) * 0.10;
         float horiz = 1.0 - pow(abs(nx - 0.5) * 2.0, 2.2) * 0.45;
         base.rgb += vec3(sheen * horiz);
-        base.a = clamp(base.a + sheen * 0.12, 0.0, 0.96);
+        base.a = clamp(base.a + sheen * 0.08, 0.0, 0.96);
 
-        float inner_caustic = smoothstep(-10.0, -0.5, d) * (1.0 - smoothstep(-0.5, 0.5, d));
-        base.rgb = mix(base.rgb, u_inner_glow.rgb, inner_caustic * u_inner_glow.a);
+        if (u_inner_glow.a > 0.005) {
+            float inner_caustic = smoothstep(-10.0, -0.5, d) * (1.0 - smoothstep(-0.5, 0.5, d));
+            base.rgb = mix(base.rgb, u_inner_glow.rgb, inner_caustic * u_inner_glow.a);
+        }
+
+        // Frosted blur micro-grain when u_is_glass > 1.5
+        if (u_is_glass > 1.5) {
+            float grain = fract(sin(dot(floor(v_local), vec2(12.9898, 78.233))) * 43758.5453);
+            base.rgb += vec3((grain - 0.5) * 0.035);
+        }
     }
 
-    // Directional rim highlight (brighter on top arc, softer on bottom arc)
+    // Directional rim highlight (only drawn when border alpha > 0)
     float rim = smoothstep(-1.7, -0.5, d) * (1.0 - smoothstep(-0.2, 0.8, d));
     vec4 rim_col = mix(u_border_top, u_border_bottom, smoothstep(0.15, 0.85, ny));
-    // Subtle iridescent edge boost for liquid glass
-    if (u_is_glass > 0.5) {
+    if (u_is_glass > 0.5 && rim_col.a > 0.01) {
         float edge_arc = smoothstep(0.0, 0.35, 1.0 - ny);
         rim_col.rgb = mix(rim_col.rgb, vec3(0.92, 0.96, 1.0), edge_arc * 0.25);
     }
