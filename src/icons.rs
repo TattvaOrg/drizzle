@@ -1,0 +1,281 @@
+use std::collections::HashMap;
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+use tiny_skia::{Pixmap, Transform};
+
+const ICON_RASTER_SIZE: u32 = 128;
+
+pub struct IconImage {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+pub struct IconLoader {
+    search_roots: Vec<PathBuf>,
+    themes: Vec<String>,
+    cache: HashMap<String, PathBuf>,
+}
+
+impl IconLoader {
+    pub fn new() -> Self {
+        let mut themes = Vec::new();
+        if let Some(theme) = detect_gtk_icon_theme() {
+            themes.push(theme);
+        }
+        for fallback in ["Papirus", "Adwaita", "breeze", "hicolor"] {
+            if !themes.iter().any(|t| t.eq_ignore_ascii_case(fallback)) {
+                themes.push(fallback.to_string());
+            }
+        }
+
+        let mut search_roots = Vec::new();
+        if let Some(data_home) = dirs::data_dir() {
+            search_roots.push(data_home.join("icons"));
+        }
+        if let Some(home) = dirs::home_dir() {
+            search_roots.push(home.join(".icons"));
+        }
+        if let Ok(xdg_data_dirs) = env::var("XDG_DATA_DIRS") {
+            for part in xdg_data_dirs.split(':') {
+                if !part.is_empty() {
+                    search_roots.push(PathBuf::from(part).join("icons"));
+                }
+            }
+        } else {
+            search_roots.push(PathBuf::from("/usr/local/share/icons"));
+            search_roots.push(PathBuf::from("/usr/share/icons"));
+        }
+
+        Self {
+            search_roots,
+            themes,
+            cache: HashMap::new(),
+        }
+    }
+
+    pub fn load_icon(&mut self, icon_name: Option<&str>, app_id: &str) -> IconImage {
+        let candidates: Vec<&str> = match icon_name {
+            Some(name) if !name.is_empty() => vec![name, app_id],
+            _ => vec![app_id],
+        };
+
+        for candidate in candidates {
+            if let Some(path) = self.find_icon_path(candidate) {
+                if let Some(img) = decode_icon_file(&path) {
+                    return img;
+                }
+            }
+        }
+
+        fallback_squircle_icon(app_id)
+    }
+
+    fn find_icon_path(&mut self, name: &str) -> Option<PathBuf> {
+        let direct = Path::new(name);
+        if direct.is_absolute() && direct.is_file() {
+            return Some(direct.to_path_buf());
+        }
+        if let Some(cached) = self.cache.get(name) {
+            return Some(cached.clone());
+        }
+
+        let sizes = ["scalable", "256x256", "128x128", "96x96", "64x64", "48x48", "32x32"];
+        let exts = ["svg", "png"];
+
+        for theme in &self.themes {
+            for root in &self.search_roots {
+                let theme_dir = root.join(theme);
+                if !theme_dir.is_dir() {
+                    continue;
+                }
+                for size in sizes {
+                    for cat in ["apps", "places", "devices", "categories"] {
+                        let base = theme_dir.join(size).join(cat);
+                        if !base.is_dir() {
+                            continue;
+                        }
+                        for ext in exts {
+                            let p = base.join(format!("{name}.{ext}"));
+                            if p.is_file() {
+                                self.cache.insert(name.to_string(), p.clone());
+                                return Some(p);
+                            }
+                        }
+                    }
+                    // Also handle theme/apps/scalable style (e.g. Papirus/64x64/apps)
+                    let alt = theme_dir.join("apps").join(size);
+                    if alt.is_dir() {
+                        for ext in exts {
+                            let p = alt.join(format!("{name}.{ext}"));
+                            if p.is_file() {
+                                self.cache.insert(name.to_string(), p.clone());
+                                return Some(p);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Check /usr/share/pixmaps
+        let pixmaps = Path::new("/usr/share/pixmaps");
+        for ext in exts {
+            let p = pixmaps.join(format!("{name}.{ext}"));
+            if p.is_file() {
+                self.cache.insert(name.to_string(), p.clone());
+                return Some(p);
+            }
+        }
+
+        None
+    }
+}
+
+fn detect_gtk_icon_theme() -> Option<String> {
+    let config_dir = dirs::config_dir()?;
+    for sub in ["gtk-4.0/settings.ini", "gtk-3.0/settings.ini"] {
+        let p = config_dir.join(sub);
+        if let Ok(text) = fs::read_to_string(p) {
+            for line in text.lines() {
+                if let Some((k, v)) = line.split_once('=') {
+                    if k.trim() == "gtk-icon-theme-name" {
+                        let theme = v.trim().trim_matches('"').to_string();
+                        if !theme.is_empty() {
+                            return Some(theme);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn decode_icon_file(path: &Path) -> Option<IconImage> {
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())?;
+    match ext.as_str() {
+        "svg" | "svgz" => decode_svg(path),
+        "png" => decode_png(path),
+        _ => None,
+    }
+}
+
+fn decode_svg(path: &Path) -> Option<IconImage> {
+    let data = fs::read(path).ok()?;
+    let opt = resvg::usvg::Options::default();
+    let tree = resvg::usvg::Tree::from_data(&data, &opt).ok()?;
+    let size = tree.size();
+    let mut pixmap = Pixmap::new(ICON_RASTER_SIZE, ICON_RASTER_SIZE)?;
+    let sx = ICON_RASTER_SIZE as f32 / size.width().max(1.0);
+    let sy = ICON_RASTER_SIZE as f32 / size.height().max(1.0);
+    let scale = sx.min(sy);
+    let tx = (ICON_RASTER_SIZE as f32 - size.width() * scale) * 0.5;
+    let ty = (ICON_RASTER_SIZE as f32 - size.height() * scale) * 0.5;
+    let transform = Transform::from_scale(scale, scale).post_translate(tx, ty);
+    resvg::render(&tree, transform, &mut pixmap.as_mut());
+
+    // Convert premultiplied RGBA from tiny-skia to straight RGBA for clean GL blending
+    let mut rgba = pixmap.take();
+    for px in rgba.chunks_exact_mut(4) {
+        let a = px[3] as f32 / 255.0;
+        if a > 0.001 && px[3] < 255 {
+            px[0] = ((px[0] as f32 / a).min(255.0)) as u8;
+            px[1] = ((px[1] as f32 / a).min(255.0)) as u8;
+            px[2] = ((px[2] as f32 / a).min(255.0)) as u8;
+        }
+    }
+
+    Some(IconImage {
+        width: ICON_RASTER_SIZE,
+        height: ICON_RASTER_SIZE,
+        rgba,
+    })
+}
+
+fn decode_png(path: &Path) -> Option<IconImage> {
+    let file = fs::File::open(path).ok()?;
+    let mut decoder = png::Decoder::new(file);
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = decoder.read_info().ok()?;
+    let mut buf = vec![0; reader.output_buffer_size()];
+    let info = reader.next_frame(&mut buf).ok()?;
+    let bytes = &buf[..info.buffer_size()];
+
+    let rgba = match info.color_type {
+        png::ColorType::Rgba => bytes.to_vec(),
+        png::ColorType::Rgb => {
+            let mut out = Vec::with_capacity((info.width * info.height * 4) as usize);
+            for rgb in bytes.chunks_exact(3) {
+                out.extend_from_slice(&[rgb[0], rgb[1], rgb[2], 255]);
+            }
+            out
+        }
+        png::ColorType::GrayscaleAlpha => {
+            let mut out = Vec::with_capacity((info.width * info.height * 4) as usize);
+            for ga in bytes.chunks_exact(2) {
+                out.extend_from_slice(&[ga[0], ga[0], ga[0], ga[1]]);
+            }
+            out
+        }
+        png::ColorType::Grayscale => {
+            let mut out = Vec::with_capacity((info.width * info.height * 4) as usize);
+            for &g in bytes {
+                out.extend_from_slice(&[g, g, g, 255]);
+            }
+            out
+        }
+        png::ColorType::Indexed => return None,
+    };
+
+    Some(IconImage {
+        width: info.width,
+        height: info.height,
+        rgba,
+    })
+}
+
+fn fallback_squircle_icon(app_id: &str) -> IconImage {
+    let size = 96u32;
+    let mut rgba = vec![0u8; (size * size * 4) as usize];
+    let mut hash: u32 = 2166136261;
+    for b in app_id.as_bytes() {
+        hash = hash.wrapping_mul(16777619) ^ (*b as u32);
+    }
+    let r_base = 80 + ((hash & 0x7F) as u8);
+    let g_base = 100 + (((hash >> 8) & 0x7F) as u8);
+    let b_base = 140 + (((hash >> 16) & 0x6F) as u8);
+
+    let half = size as f32 * 0.5;
+    let radius = size as f32 * 0.22;
+    let box_half = half - 6.0 - radius;
+
+    for y in 0..size {
+        for x in 0..size {
+            let px = x as f32 + 0.5 - half;
+            let py = y as f32 + 0.5 - half;
+            let qx = px.abs() - box_half;
+            let qy = py.abs() - box_half;
+            let dist = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt() + qx.max(qy).min(0.0) - radius;
+            let alpha = (0.5 - dist).clamp(0.0, 1.0);
+            if alpha > 0.0 {
+                let shade = 1.0 - (y as f32 / size as f32) * 0.25;
+                let idx = ((y * size + x) * 4) as usize;
+                rgba[idx] = ((r_base as f32) * shade) as u8;
+                rgba[idx + 1] = ((g_base as f32) * shade) as u8;
+                rgba[idx + 2] = ((b_base as f32) * shade) as u8;
+                rgba[idx + 3] = (alpha * 255.0) as u8;
+            }
+        }
+    }
+
+    IconImage {
+        width: size,
+        height: size,
+        rgba,
+    }
+}
