@@ -1,0 +1,480 @@
+use crate::config::{Config, ThemePreset, VisibilityMode};
+use crate::ipc::{self, IpcCommand};
+use crate::wayland;
+use clap::{Args, Parser, Subcommand};
+use std::fs;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+
+#[derive(Parser, Debug)]
+#[command(
+    name = "drizzle",
+    version,
+    about = "Low-RAM macOS-style Liquid Glass dock for Wayland and niri"
+)]
+pub struct Cli {
+    #[command(subcommand)]
+    pub command: Option<Commands>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum Commands {
+    /// Run the Wayland dock daemon in the foreground
+    Daemon,
+
+    /// Switch to a Liquid Glass theme variant (light or dark)
+    Liquid {
+        #[arg(value_name = "VARIANT", help = "light or dark")]
+        variant: String,
+    },
+
+    /// Switch to Total Dark theme
+    Dark,
+
+    /// Switch to Total Light theme
+    Light,
+
+    /// Set theme by name (liquid-light, liquid-dark, total-dark, total-light)
+    Theme {
+        #[arg(value_name = "NAME")]
+        name: String,
+    },
+
+    /// Enable auto-hide mode
+    Autohide,
+
+    /// Enable smart auto-hide mode (hides when a window overlaps)
+    SmartHide,
+
+    /// Always show the dock
+    AlwaysShow,
+
+    /// Set base icon size in pixels (28 - 96)
+    Size {
+        #[arg(value_name = "PIXELS")]
+        px: f32,
+    },
+
+    /// Configure hover magnification (e.g. '1.6' or 'off')
+    Magnify {
+        #[arg(value_name = "SCALE_OR_OFF")]
+        value: String,
+    },
+
+    /// Toggle launch bounce animation (on or off)
+    Bounce {
+        #[arg(value_name = "ON_OR_OFF")]
+        state: String,
+    },
+
+    /// Set animation speed multiplier (0.25 - 3.0)
+    Speed {
+        #[arg(value_name = "MULTIPLIER")]
+        factor: f32,
+    },
+
+    /// Pin an application ID to the dock
+    Pin {
+        #[arg(value_name = "APP_ID")]
+        app_id: String,
+    },
+
+    /// Unpin an application ID from the dock
+    Unpin {
+        #[arg(value_name = "APP_ID")]
+        app_id: String,
+    },
+
+    /// Start the dock (use -r to enable autostart on reboot)
+    Start(RebootFlag),
+
+    /// Stop the dock (use -r to disable autostart on reboot)
+    Stop(RebootFlag),
+
+    /// Restart the dock
+    Restart,
+
+    /// Show current dock status and configuration
+    Status,
+
+    /// Reload config.toml from disk
+    Reload,
+
+    /// Update drizzle from the git repository and reinstall
+    Update,
+
+    /// Uninstall drizzle binary, systemd unit, and optional config
+    Uninstall,
+}
+
+#[derive(Args, Debug)]
+pub struct RebootFlag {
+    /// Also enable/disable systemd user autostart on reboot
+    #[arg(short = 'r', long = "reboot")]
+    pub reboot: bool,
+}
+
+pub fn run() -> Result<(), String> {
+    let cli = Cli::parse();
+    let Some(cmd) = cli.command else {
+        // Default to showing help if invoked with no arguments
+        use clap::CommandFactory;
+        Cli::command().print_help().map_err(|e| e.to_string())?;
+        println!();
+        return Ok(());
+    };
+
+    match cmd {
+        Commands::Daemon => wayland::run_daemon(),
+
+        Commands::Liquid { variant } => {
+            let theme = match variant.trim().to_ascii_lowercase().as_str() {
+                "light" | "l" => ThemePreset::LiquidLight,
+                "dark" | "d" => ThemePreset::LiquidDark,
+                other => {
+                    return Err(format!(
+                        "unknown liquid variant '{other}': expected 'light' or 'dark'"
+                    ))
+                }
+            };
+            apply_theme(theme)
+        }
+
+        Commands::Dark => apply_theme(ThemePreset::TotalDark),
+        Commands::Light => apply_theme(ThemePreset::TotalLight),
+
+        Commands::Theme { name } => {
+            let theme = ThemePreset::from_name(&name).ok_or_else(|| {
+                format!(
+                    "unknown theme '{name}': expected liquid-light, liquid-dark, total-dark, or total-light"
+                )
+            })?;
+            apply_theme(theme)
+        }
+
+        Commands::Autohide => apply_visibility(VisibilityMode::AutoHide),
+        Commands::SmartHide => apply_visibility(VisibilityMode::SmartHide),
+        Commands::AlwaysShow => apply_visibility(VisibilityMode::AlwaysShow),
+
+        Commands::Size { px } => {
+            let mut cfg = Config::load();
+            cfg.icon_size = px.clamp(28.0, 96.0);
+            cfg.save()?;
+            send_or_note(IpcCommand::SetIconSize { size: cfg.icon_size }, "icon size updated")
+        }
+
+        Commands::Magnify { value } => {
+            let v = value.trim().to_ascii_lowercase();
+            let (enabled, scale) = if v == "off" || v == "false" || v == "0" {
+                (false, None)
+            } else if v == "on" || v == "true" {
+                (true, None)
+            } else {
+                let s: f32 = v
+                    .parse()
+                    .map_err(|_| format!("invalid magnification value '{value}': use a number or 'off'"))?;
+                (true, Some(s.clamp(1.0, 2.2)))
+            };
+            let mut cfg = Config::load();
+            cfg.magnification_enabled = enabled;
+            if let Some(s) = scale {
+                cfg.magnification_scale = s;
+            }
+            cfg.save()?;
+            send_or_note(
+                IpcCommand::SetMagnification { enabled, scale },
+                "magnification updated",
+            )
+        }
+
+        Commands::Bounce { state } => {
+            let enabled = parse_bool_flag(&state)?;
+            let mut cfg = Config::load();
+            cfg.bounce_enabled = enabled;
+            cfg.save()?;
+            send_or_note(IpcCommand::SetBounce { enabled }, "bounce updated")
+        }
+
+        Commands::Speed { factor } => {
+            let speed = factor.clamp(0.25, 3.0);
+            let mut cfg = Config::load();
+            cfg.animation_speed = speed;
+            cfg.save()?;
+            send_or_note(
+                IpcCommand::SetAnimationSpeed { speed },
+                "animation speed updated",
+            )
+        }
+
+        Commands::Pin { app_id } => {
+            let mut cfg = Config::load();
+            if !cfg
+                .pinned_apps
+                .iter()
+                .any(|p| p.eq_ignore_ascii_case(&app_id))
+            {
+                cfg.pinned_apps.push(app_id.clone());
+                cfg.save()?;
+            }
+            send_or_note(IpcCommand::Pin { app_id }, "app pinned")
+        }
+
+        Commands::Unpin { app_id } => {
+            let mut cfg = Config::load();
+            cfg.pinned_apps
+                .retain(|p| !p.eq_ignore_ascii_case(&app_id));
+            cfg.save()?;
+            send_or_note(IpcCommand::Unpin { app_id }, "app unpinned")
+        }
+
+        Commands::Start(flags) => start_service(flags.reboot),
+        Commands::Stop(flags) => stop_service(flags.reboot),
+        Commands::Restart => restart_service(),
+        Commands::Status => show_status(),
+        Commands::Reload => send_or_note(IpcCommand::Reload, "reloaded"),
+        Commands::Update => update_drizzle(),
+        Commands::Uninstall => uninstall_drizzle(),
+    }
+}
+
+fn apply_theme(theme: ThemePreset) -> Result<(), String> {
+    let mut cfg = Config::load();
+    cfg.theme = theme;
+    cfg.save()?;
+    send_or_note(
+        IpcCommand::SetTheme { theme },
+        &format!("theme set to {}", theme.as_str()),
+    )
+}
+
+fn apply_visibility(mode: VisibilityMode) -> Result<(), String> {
+    let mut cfg = Config::load();
+    cfg.visibility = mode;
+    cfg.save()?;
+    send_or_note(
+        IpcCommand::SetVisibility { mode },
+        &format!("visibility set to {}", mode.as_str()),
+    )
+}
+
+fn send_or_note(cmd: IpcCommand, fallback_msg: &str) -> Result<(), String> {
+    match ipc::send_command(&cmd) {
+        Ok(resp) => {
+            if resp.ok {
+                println!("{}", resp.message);
+                Ok(())
+            } else {
+                Err(resp.message)
+            }
+        }
+        Err(_) => {
+            println!("{fallback_msg} (saved to config; daemon is not currently running)");
+            Ok(())
+        }
+    }
+}
+
+fn parse_bool_flag(s: &str) -> Result<bool, String> {
+    match s.trim().to_ascii_lowercase().as_str() {
+        "on" | "true" | "1" | "yes" => Ok(true),
+        "off" | "false" | "0" | "no" => Ok(false),
+        other => Err(format!("invalid flag '{other}': expected 'on' or 'off'")),
+    }
+}
+
+fn has_systemd_unit() -> bool {
+    dirs::config_dir()
+        .map(|d| d.join("systemd/user/drizzle.service").is_file())
+        .unwrap_or(false)
+}
+
+fn disable_marker_path() -> PathBuf {
+    Config::config_dir().join(".autostart_disabled")
+}
+
+fn start_service(enable_reboot: bool) -> Result<(), String> {
+    let marker = disable_marker_path();
+    if marker.exists() && !enable_reboot {
+        return Err(
+            "drizzle autostart was disabled with 'drizzle stop -r'. Run 'drizzle start -r' to re-enable and start it."
+                .to_string(),
+        );
+    }
+
+    if enable_reboot {
+        let _ = fs::remove_file(&marker);
+        if has_systemd_unit() {
+            let status = Command::new("systemctl")
+                .args(["--user", "enable", "--now", "drizzle.service"])
+                .status();
+            if matches!(status, Ok(s) if s.success()) {
+                println!("drizzle enabled on reboot and started");
+                return Ok(());
+            }
+        }
+    }
+
+    if has_systemd_unit() {
+        let status = Command::new("systemctl")
+            .args(["--user", "start", "drizzle.service"])
+            .status();
+        if matches!(status, Ok(s) if s.success()) {
+            println!("drizzle started");
+            return Ok(());
+        }
+    }
+
+    if ipc::send_command(&IpcCommand::Status).is_ok() {
+        println!("drizzle is already running");
+        return Ok(());
+    }
+
+    let exe = std::env::current_exe().map_err(|e| format!("failed to locate executable: {e}"))?;
+    Command::new(exe)
+        .arg("daemon")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("failed to launch drizzle daemon: {e}"))?;
+    println!("drizzle daemon started");
+    Ok(())
+}
+
+fn stop_service(disable_reboot: bool) -> Result<(), String> {
+    if disable_reboot {
+        let dir = Config::config_dir();
+        let _ = fs::create_dir_all(&dir);
+        let _ = fs::write(disable_marker_path(), b"disabled\n");
+        if has_systemd_unit() {
+            let _ = Command::new("systemctl")
+                .args(["--user", "disable", "--now", "drizzle.service"])
+                .status();
+        }
+    } else if has_systemd_unit() {
+        let _ = Command::new("systemctl")
+            .args(["--user", "stop", "drizzle.service"])
+            .status();
+    }
+
+    let _ = ipc::send_command(&IpcCommand::Quit);
+    if disable_reboot {
+        println!("drizzle stopped and disabled on reboot (use 'drizzle start -r' to re-enable)");
+    } else {
+        println!("drizzle stopped");
+    }
+    Ok(())
+}
+
+fn restart_service() -> Result<(), String> {
+    if disable_marker_path().exists() {
+        return Err(
+            "drizzle autostart was disabled with 'drizzle stop -r'. Run 'drizzle start -r' to re-enable and start it."
+                .to_string(),
+        );
+    }
+    if has_systemd_unit() {
+        let status = Command::new("systemctl")
+            .args(["--user", "restart", "drizzle.service"])
+            .status();
+        if matches!(status, Ok(s) if s.success()) {
+            println!("drizzle restarted");
+            return Ok(());
+        }
+    }
+    let _ = ipc::send_command(&IpcCommand::Quit);
+    std::thread::sleep(std::time::Duration::from_millis(250));
+    start_service(false)
+}
+
+fn show_status() -> Result<(), String> {
+    let cfg = Config::load();
+    let running = ipc::send_command(&IpcCommand::Status).is_ok();
+    let autostart_disabled = disable_marker_path().exists();
+
+    println!("status: {}", if running { "running" } else { "stopped" });
+    println!(
+        "autostart: {}",
+        if autostart_disabled {
+            "disabled (use 'drizzle start -r')"
+        } else {
+            "enabled"
+        }
+    );
+    println!("theme: {}", cfg.theme.as_str());
+    println!("visibility: {}", cfg.visibility.as_str());
+    println!("icon_size: {:.0}px", cfg.icon_size);
+    println!(
+        "magnification: {} ({:.2}x)",
+        if cfg.magnification_enabled { "on" } else { "off" },
+        cfg.magnification_scale
+    );
+    println!(
+        "bounce: {}",
+        if cfg.bounce_enabled { "on" } else { "off" }
+    );
+    println!("animation_speed: {:.2}x", cfg.animation_speed);
+    println!("pinned_apps: {}", cfg.pinned_apps.join(", "));
+    Ok(())
+}
+
+fn update_drizzle() -> Result<(), String> {
+    let repo_dir = option_env!("CARGO_MANIFEST_DIR")
+        .map(PathBuf::from)
+        .filter(|p| p.join("Cargo.toml").is_file());
+
+    if let Some(dir) = repo_dir {
+        println!("Updating drizzle from {}...", dir.display());
+        let pull = Command::new("git")
+            .arg("-C")
+            .arg(&dir)
+            .args(["pull", "--ff-only"])
+            .status()
+            .map_err(|e| format!("git pull failed: {e}"))?;
+        if !pull.success() {
+            return Err("git pull failed".to_string());
+        }
+        let install = Command::new("bash")
+            .arg(dir.join("install.sh"))
+            .arg("--local")
+            .status()
+            .map_err(|e| format!("install.sh failed: {e}"))?;
+        if !install.success() {
+            return Err("install.sh failed".to_string());
+        }
+        println!("drizzle updated successfully");
+        return Ok(());
+    }
+
+    Err("source repository not found; clone https://github.com/TattvaOrg/drizzle and run ./install.sh".to_string())
+}
+
+fn uninstall_drizzle() -> Result<(), String> {
+    let _ = stop_service(true);
+
+    if let Some(cfg_dir) = dirs::config_dir() {
+        let unit = cfg_dir.join("systemd/user/drizzle.service");
+        if unit.is_file() {
+            let _ = fs::remove_file(&unit);
+            let _ = Command::new("systemctl")
+                .args(["--user", "daemon-reload"])
+                .status();
+            println!("removed {}", unit.display());
+        }
+    }
+
+    if let Some(home) = dirs::home_dir() {
+        let bin = home.join(".local/bin/drizzle");
+        if bin.is_file() {
+            let _ = fs::remove_file(&bin);
+            println!("removed {}", bin.display());
+        }
+    }
+
+    let _ = fs::remove_file(ipc::socket_path());
+    println!(
+        "drizzle uninstalled (config preserved at {})",
+        Config::config_path().display()
+    );
+    Ok(())
+}

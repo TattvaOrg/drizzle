@@ -1,0 +1,236 @@
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::PathBuf;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ThemePreset {
+    LiquidLight,
+    LiquidDark,
+    TotalDark,
+    TotalLight,
+}
+
+impl ThemePreset {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ThemePreset::LiquidLight => "liquid-light",
+            ThemePreset::LiquidDark => "liquid-dark",
+            ThemePreset::TotalDark => "total-dark",
+            ThemePreset::TotalLight => "total-light",
+        }
+    }
+
+    pub fn from_name(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "liquid-light" | "liquid_light" | "liquid light" | "ll" => {
+                Some(ThemePreset::LiquidLight)
+            }
+            "liquid-dark" | "liquid_dark" | "liquid dark" | "ld" => Some(ThemePreset::LiquidDark),
+            "total-dark" | "total_dark" | "total dark" | "dark" | "td" => {
+                Some(ThemePreset::TotalDark)
+            }
+            "total-light" | "total_light" | "total light" | "light" | "tl" => {
+                Some(ThemePreset::TotalLight)
+            }
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum VisibilityMode {
+    SmartHide,
+    AutoHide,
+    AlwaysShow,
+}
+
+impl VisibilityMode {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            VisibilityMode::SmartHide => "smart-hide",
+            VisibilityMode::AutoHide => "auto-hide",
+            VisibilityMode::AlwaysShow => "always-show",
+        }
+    }
+
+    pub fn from_name(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "smart" | "smart-hide" | "smarthide" => Some(VisibilityMode::SmartHide),
+            "auto" | "autohide" | "auto-hide" => Some(VisibilityMode::AutoHide),
+            "always" | "always-show" | "show" | "off" => Some(VisibilityMode::AlwaysShow),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    pub theme: ThemePreset,
+    pub visibility: VisibilityMode,
+    pub icon_size: f32,
+    pub magnification_enabled: bool,
+    pub magnification_scale: f32,
+    pub magnification_radius: f32,
+    pub bounce_enabled: bool,
+    pub animation_speed: f32,
+    pub bottom_margin: f32,
+    pub icon_spacing: f32,
+    pub pinned_apps: Vec<String>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            theme: ThemePreset::LiquidDark,
+            visibility: VisibilityMode::SmartHide,
+            icon_size: 48.0,
+            magnification_enabled: true,
+            magnification_scale: 1.55,
+            magnification_radius: 88.0,
+            bounce_enabled: true,
+            animation_speed: 1.0,
+            bottom_margin: 10.0,
+            icon_spacing: 10.0,
+            pinned_apps: Vec::new(),
+        }
+    }
+}
+
+impl Config {
+    pub fn config_dir() -> PathBuf {
+        dirs::config_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("drizzle")
+    }
+
+    pub fn config_path() -> PathBuf {
+        Self::config_dir().join("config.toml")
+    }
+
+    pub fn load() -> Self {
+        let path = Self::config_path();
+        if let Ok(contents) = fs::read_to_string(&path) {
+            if let Ok(cfg) = toml::from_str::<Config>(&contents) {
+                return cfg.sanitized();
+            }
+        }
+        let cfg = Self::default();
+        let _ = cfg.save();
+        cfg
+    }
+
+    pub fn sanitized(mut self) -> Self {
+        self.icon_size = self.icon_size.clamp(28.0, 96.0);
+        self.magnification_scale = self.magnification_scale.clamp(1.0, 2.2);
+        self.magnification_radius = self.magnification_radius.clamp(40.0, 220.0);
+        self.animation_speed = self.animation_speed.clamp(0.25, 3.0);
+        self.bottom_margin = self.bottom_margin.clamp(0.0, 48.0);
+        self.icon_spacing = self.icon_spacing.clamp(4.0, 24.0);
+        self
+    }
+
+    pub fn save(&self) -> Result<(), String> {
+        let dir = Self::config_dir();
+        fs::create_dir_all(&dir).map_err(|e| format!("failed to create config dir: {e}"))?;
+        let data =
+            toml::to_string_pretty(self).map_err(|e| format!("failed to serialize config: {e}"))?;
+        fs::write(Self::config_path(), data).map_err(|e| format!("failed to write config: {e}"))
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct ThemeColors {
+    pub bg: [f32; 4],
+    pub bg_top: [f32; 4],
+    pub border_top: [f32; 4],
+    pub border_bottom: [f32; 4],
+    pub inner_glow: [f32; 4],
+    pub shadow_alpha: f32,
+    pub divider: [f32; 4],
+    pub dot_inactive: [f32; 4],
+    pub dot_active: [f32; 4],
+    pub tooltip_bg: [f32; 4],
+    pub tooltip_border: [f32; 4],
+    pub tooltip_text: [f32; 4],
+    pub menu_bg: [f32; 4],
+    pub menu_hover: [f32; 4],
+    pub is_glass: f32,
+}
+
+impl ThemePreset {
+    pub fn colors(self) -> ThemeColors {
+        match self {
+            ThemePreset::LiquidLight => ThemeColors {
+                bg: [0.94, 0.96, 1.0, 0.34],
+                bg_top: [1.0, 1.0, 1.0, 0.52],
+                border_top: [1.0, 1.0, 1.0, 0.90],
+                border_bottom: [0.85, 0.90, 0.98, 0.42],
+                inner_glow: [1.0, 1.0, 1.0, 0.30],
+                shadow_alpha: 0.28,
+                divider: [0.15, 0.18, 0.24, 0.28],
+                dot_inactive: [0.15, 0.18, 0.24, 0.55],
+                dot_active: [0.08, 0.10, 0.14, 0.95],
+                tooltip_bg: [0.97, 0.98, 1.0, 0.82],
+                tooltip_border: [1.0, 1.0, 1.0, 0.92],
+                tooltip_text: [0.08, 0.09, 0.12, 1.0],
+                menu_bg: [0.96, 0.97, 1.0, 0.88],
+                menu_hover: [0.12, 0.45, 0.95, 0.22],
+                is_glass: 1.0,
+            },
+            ThemePreset::LiquidDark => ThemeColors {
+                bg: [0.08, 0.09, 0.12, 0.46],
+                bg_top: [0.22, 0.25, 0.32, 0.50],
+                border_top: [1.0, 1.0, 1.0, 0.44],
+                border_bottom: [1.0, 1.0, 1.0, 0.14],
+                inner_glow: [0.82, 0.90, 1.0, 0.18],
+                shadow_alpha: 0.48,
+                divider: [1.0, 1.0, 1.0, 0.24],
+                dot_inactive: [1.0, 1.0, 1.0, 0.48],
+                dot_active: [1.0, 1.0, 1.0, 0.96],
+                tooltip_bg: [0.10, 0.11, 0.15, 0.78],
+                tooltip_border: [1.0, 1.0, 1.0, 0.28],
+                tooltip_text: [0.96, 0.97, 1.0, 1.0],
+                menu_bg: [0.11, 0.12, 0.16, 0.86],
+                menu_hover: [1.0, 1.0, 1.0, 0.16],
+                is_glass: 1.0,
+            },
+            ThemePreset::TotalDark => ThemeColors {
+                bg: [0.06, 0.06, 0.08, 0.95],
+                bg_top: [0.09, 0.09, 0.11, 0.96],
+                border_top: [0.24, 0.24, 0.28, 0.90],
+                border_bottom: [0.16, 0.16, 0.20, 0.90],
+                inner_glow: [1.0, 1.0, 1.0, 0.03],
+                shadow_alpha: 0.55,
+                divider: [1.0, 1.0, 1.0, 0.18],
+                dot_inactive: [1.0, 1.0, 1.0, 0.45],
+                dot_active: [1.0, 1.0, 1.0, 0.96],
+                tooltip_bg: [0.08, 0.08, 0.10, 0.96],
+                tooltip_border: [0.26, 0.26, 0.30, 0.90],
+                tooltip_text: [0.95, 0.95, 0.97, 1.0],
+                menu_bg: [0.08, 0.08, 0.10, 0.97],
+                menu_hover: [1.0, 1.0, 1.0, 0.12],
+                is_glass: 0.0,
+            },
+            ThemePreset::TotalLight => ThemeColors {
+                bg: [0.95, 0.95, 0.97, 0.95],
+                bg_top: [0.98, 0.98, 0.99, 0.97],
+                border_top: [1.0, 1.0, 1.0, 0.95],
+                border_bottom: [0.80, 0.81, 0.85, 0.90],
+                inner_glow: [1.0, 1.0, 1.0, 0.10],
+                shadow_alpha: 0.24,
+                divider: [0.10, 0.10, 0.14, 0.20],
+                dot_inactive: [0.15, 0.15, 0.20, 0.45],
+                dot_active: [0.08, 0.08, 0.12, 0.92],
+                tooltip_bg: [0.97, 0.97, 0.99, 0.97],
+                tooltip_border: [0.82, 0.83, 0.87, 0.95],
+                tooltip_text: [0.08, 0.08, 0.10, 1.0],
+                menu_bg: [0.97, 0.97, 0.99, 0.98],
+                menu_hover: [0.0, 0.0, 0.0, 0.08],
+                is_glass: 0.0,
+            },
+        }
+    }
+}

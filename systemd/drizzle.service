@@ -1,0 +1,14 @@
+[Unit]
+Description=Drizzle macOS-style Liquid Glass Dock for Wayland
+Documentation=https://github.com/TattvaOrg/drizzle
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/drizzle daemon
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

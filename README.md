@@ -1,2 +1,107 @@
 # drizzle
-A dock for wayland !!
+
+A lightweight, low-RAM, macOS-inspired Liquid Glass dock for Wayland, built in Rust with native `niri` IPC and OpenGL ES shaders.
+
+## Features
+
+- **Ultra-Low Memory Footprint**: Built directly on `smithay-client-toolkit`, `wayland-egl`, and OpenGL ES 2.0 (`glow`), avoiding heavy GUI toolkits or JavaScript runtimes.
+- **Four Built-In Themes**:
+  - `liquid-light` (Ultraclear bright frosted glass with directional specular rim and inner edge refraction)
+  - `liquid-dark` (Ultraclear smoked dark glass with translucent rim highlight)
+  - `total-dark` (Solid deep obsidian matte dock)
+  - `total-light` (Solid crisp alabaster light dock)
+- **macOS-Style Smooth Animations**:
+  - Frame-rate-independent Gaussian hover magnification wave
+  - Damped launch bounce animation
+  - Critically damped spring slide for Smart Auto-Hide and Auto-Hide
+  - Floating glass tooltip pill above hovered icons
+  - Active and focused window indicator dots
+  - Right-click context menu (Launch / New Window, Pin / Unpin, Close Window)
+- **Native niri Integration**: Connects directly to `$NIRI_SOCKET` event stream for instant window tracking, focus switching, and smart overlap detection.
+- **Full CLI Control**: Live-reloads themes, animations, pins, and visibility over a UNIX socket without restarting the dock.
+
+## Installation
+
+### Quick Install
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/TattvaOrg/drizzle/main/install.sh -o install.sh
+bash install.sh
+```
+
+The installer lets you choose between:
+
+1. **Install latest release (recommended)**: Downloads the pre-compiled binary directly from the latest GitHub Release (no Rust toolchain required).
+2. **Install from main branch directly (dev only)**: Downloads the latest automated `dev-main` CI build from `main` (or builds from `main` source if no CI build exists yet).
+
+You can also pass flags non-interactively:
+
+```bash
+./install.sh --release   # Latest stable release binary (recommended)
+./install.sh --main      # Latest main branch CI build or source (dev only)
+./install.sh --local     # Build from your current local checkout
+```
+
+Both modes install `drizzle` to `~/.local/bin/drizzle` and enable `drizzle.service` under `systemd --user`.
+
+### Runtime Requirements
+
+- Wayland compositor supporting `wlr-layer-shell` (tested for `niri`)
+- `libEGL` / OpenGL ES drivers (Mesa)
+- `cargo` and `rustc` (only needed if compiling from source with `--local` or fallback `--main`)
+
+## CI and Releases
+
+- **Path-filtered CI** (`.github/workflows/ci.yml`): Runs on pull requests and pushes to `main` only when Rust files (`src/**`, `Cargo.toml`, `Cargo.lock`) change. Documentation-only (`.md`) changes do not trigger Rust compilation.
+- **Dev builds on `main`**: Merging or pushing Rust changes to `main` automatically compiles the release binary and updates the `dev-main` pre-release.
+- **Release builds** (`.github/workflows/release.yml`): Publishing a new GitHub Release automatically compiles `drizzle-linux-x86_64` and attaches it with `SHA256SUMS.txt` and `drizzle.service` to the release.
+
+## CLI Usage
+
+```text
+drizzle -h                   Show help and all commands
+drizzle liquid light         Switch to Liquid Glass Light theme
+drizzle liquid dark          Switch to Liquid Glass Dark theme
+drizzle dark                 Switch to Total Dark theme
+drizzle light                Switch to Total Light theme
+drizzle autohide             Enable auto-hide mode
+drizzle smart-hide           Enable smart auto-hide (default)
+drizzle always-show          Keep the dock always visible
+drizzle size <px>            Set base icon size (28 - 96)
+drizzle magnify <scale|off>  Set magnification scale (e.g. 1.55) or off
+drizzle bounce <on|off>      Toggle launch bounce animation
+drizzle speed <multiplier>   Set animation speed (0.25 - 3.0)
+drizzle pin <app_id>         Pin an app to the dock
+drizzle unpin <app_id>       Unpin an app from the dock
+drizzle start                Start the dock
+drizzle stop                 Stop the dock
+drizzle restart              Restart the dock
+drizzle stop -r              Stop and disable autostart on reboot
+drizzle start -r             Re-enable autostart on reboot and start
+drizzle status               Print current dock status and configuration
+drizzle reload               Reload ~/.config/drizzle/config.toml
+drizzle update               Pull latest changes and reinstall
+drizzle uninstall            Remove binary and systemd user unit
+```
+
+## Configuration
+
+Configuration is stored in `~/.config/drizzle/config.toml` and updates automatically whenever you run CLI commands or pin/unpin apps from the dock.
+
+```toml
+theme = "liquid-dark"
+visibility = "smart-hide"
+icon_size = 48.0
+magnification_enabled = true
+magnification_scale = 1.55
+magnification_radius = 88.0
+bounce_enabled = true
+animation_speed = 1.0
+bottom_margin = 10.0
+icon_spacing = 10.0
+pinned_apps = ["kitty", "firefox", "org.gnome.Nautilus"]
+```
+
+## License
+
+MIT

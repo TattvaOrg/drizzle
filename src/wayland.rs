@@ -1,0 +1,615 @@
+use crate::config::Config;
+use crate::dock::DockState;
+use crate::ipc::{self, IpcCommand, IpcResponse};
+use crate::niri;
+use crate::renderer::Renderer;
+use khronos_egl as egl;
+use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState, Region};
+use smithay_client_toolkit::delegate_compositor;
+use smithay_client_toolkit::delegate_layer;
+use smithay_client_toolkit::delegate_output;
+use smithay_client_toolkit::delegate_pointer;
+use smithay_client_toolkit::delegate_registry;
+use smithay_client_toolkit::delegate_seat;
+use smithay_client_toolkit::output::{OutputHandler, OutputState};
+use smithay_client_toolkit::reexports::calloop::EventLoop;
+use smithay_client_toolkit::reexports::calloop_wayland_source::WaylandSource;
+use smithay_client_toolkit::registry::{ProvidesRegistryState, RegistryState};
+use smithay_client_toolkit::registry_handlers;
+use smithay_client_toolkit::seat::pointer::{PointerEvent, PointerEventKind, PointerHandler};
+use smithay_client_toolkit::seat::{Capability, SeatHandler, SeatState};
+use smithay_client_toolkit::shell::wlr_layer::{
+    Anchor, KeyboardInteractivity, Layer, LayerShell, LayerShellHandler, LayerSurface,
+    LayerSurfaceConfigure,
+};
+use smithay_client_toolkit::shell::WaylandSurface;
+use std::os::unix::net::UnixStream;
+use std::sync::mpsc;
+use std::time::Duration;
+use wayland_client::globals::registry_queue_init;
+use wayland_client::protocol::{wl_output, wl_pointer, wl_seat, wl_surface};
+use wayland_client::{Connection, Proxy, QueueHandle};
+use wayland_egl::WlEglSurface;
+
+const SURFACE_WIDTH: u32 = 1280;
+const SURFACE_HEIGHT: u32 = 210;
+const BTN_LEFT: u32 = 0x110;
+const BTN_RIGHT: u32 = 0x111;
+
+struct EglContext {
+    egl: egl::DynamicInstance<egl::EGL1_4>,
+    display: egl::Display,
+    context: egl::Context,
+    surface: egl::Surface,
+    wl_egl: WlEglSurface,
+}
+
+impl EglContext {
+    fn new(
+        conn: &Connection,
+        wl_surface: &wl_surface::WlSurface,
+        width: i32,
+        height: i32,
+    ) -> Result<Self, String> {
+        let egl = unsafe {
+            egl::DynamicInstance::<egl::EGL1_4>::load_required()
+                .map_err(|e| format!("failed to load libEGL: {e}"))?
+        };
+        let display_ptr = conn.backend().display_ptr() as egl::NativeDisplayType;
+        let display = unsafe {
+            egl.get_display(display_ptr)
+                .ok_or_else(|| "eglGetDisplay returned null".to_string())?
+        };
+        egl.initialize(display)
+            .map_err(|e| format!("eglInitialize failed: {e}"))?;
+        egl.bind_api(egl::OPENGL_ES_API)
+            .map_err(|e| format!("eglBindAPI failed: {e}"))?;
+
+        let attribs = [
+            egl::SURFACE_TYPE,
+            egl::WINDOW_BIT,
+            egl::RENDERABLE_TYPE,
+            egl::OPENGL_ES2_BIT,
+            egl::RED_SIZE,
+            8,
+            egl::GREEN_SIZE,
+            8,
+            egl::BLUE_SIZE,
+            8,
+            egl::ALPHA_SIZE,
+            8,
+            egl::NONE,
+        ];
+        let config = egl
+            .choose_first_config(display, &attribs)
+            .map_err(|e| format!("eglChooseConfig failed: {e}"))?
+            .ok_or_else(|| "no suitable EGLConfig found".to_string())?;
+
+        let ctx_attribs = [egl::CONTEXT_CLIENT_VERSION, 2, egl::NONE];
+        let context = egl
+            .create_context(display, config, None, &ctx_attribs)
+            .map_err(|e| format!("eglCreateContext failed: {e}"))?;
+
+        let wl_egl = WlEglSurface::new(wl_surface.id(), width, height)
+            .map_err(|e| format!("WlEglSurface::new failed: {e}"))?;
+        let surface = unsafe {
+            egl.create_window_surface(display, config, wl_egl.ptr() as egl::NativeWindowType, None)
+                .map_err(|e| format!("eglCreateWindowSurface failed: {e}"))?
+        };
+
+        egl.make_current(display, Some(surface), Some(surface), Some(context))
+            .map_err(|e| format!("eglMakeCurrent failed: {e}"))?;
+        let _ = egl.swap_interval(display, 0);
+
+        Ok(Self {
+            egl,
+            display,
+            context,
+            surface,
+            wl_egl,
+        })
+    }
+
+    fn resize(&self, width: i32, height: i32) {
+        self.wl_egl.resize(width, height, 0, 0);
+    }
+
+    fn swap_buffers(&self) {
+        let _ = self.egl.swap_buffers(self.display, self.surface);
+    }
+
+    fn get_proc_address(&self, name: &str) -> *const std::ffi::c_void {
+        self.egl
+            .get_proc_address(name)
+            .map(|p| p as *const std::ffi::c_void)
+            .unwrap_or(std::ptr::null())
+    }
+}
+
+struct App {
+    registry_state: RegistryState,
+    seat_state: SeatState,
+    output_state: OutputState,
+    compositor_state: CompositorState,
+    layer: LayerSurface,
+    pointer: Option<wl_pointer::WlPointer>,
+
+    egl: Option<EglContext>,
+    renderer: Option<Renderer>,
+    dock: DockState,
+
+    configured: bool,
+    frame_pending: bool,
+    need_redraw: bool,
+    should_quit: bool,
+    last_input_rect: (i32, i32, i32, i32),
+    scale_factor: i32,
+}
+
+impl App {
+    fn draw(&mut self, qh: &QueueHandle<Self>) {
+        if !self.configured || self.frame_pending {
+            return;
+        }
+        let still_animating = self.dock.tick();
+        self.update_input_region();
+
+        if let (Some(egl), Some(renderer)) = (&self.egl, &mut self.renderer) {
+            unsafe {
+                self.dock.render(renderer);
+            }
+            self.layer
+                .wl_surface()
+                .frame(qh, self.layer.wl_surface().clone());
+            self.frame_pending = true;
+            egl.swap_buffers();
+            self.layer.commit();
+        }
+        self.need_redraw = still_animating;
+    }
+
+    fn update_input_region(&mut self) {
+        let rect = self.dock.input_rect();
+        if rect == self.last_input_rect {
+            return;
+        }
+        self.last_input_rect = rect;
+        if let Ok(region) = Region::new(&self.compositor_state) {
+            region.add(rect.0, rect.1, rect.2, rect.3);
+            self.layer
+                .wl_surface()
+                .set_input_region(Some(region.wl_region()));
+        }
+    }
+
+    fn handle_ipc(&mut self, cmd: IpcCommand, stream: UnixStream) {
+        let resp = match cmd {
+            IpcCommand::SetTheme { theme } => {
+                self.dock.config.theme = theme;
+                let _ = self.dock.config.save();
+                self.need_redraw = true;
+                IpcResponse {
+                    ok: true,
+                    message: format!("theme set to {}", theme.as_str()),
+                    config: None,
+                }
+            }
+            IpcCommand::SetVisibility { mode } => {
+                self.dock.config.visibility = mode;
+                let _ = self.dock.config.save();
+                self.need_redraw = true;
+                IpcResponse {
+                    ok: true,
+                    message: format!("visibility set to {}", mode.as_str()),
+                    config: None,
+                }
+            }
+            IpcCommand::SetIconSize { size } => {
+                self.dock.config.icon_size = size.clamp(28.0, 96.0);
+                let _ = self.dock.config.save();
+                self.need_redraw = true;
+                IpcResponse {
+                    ok: true,
+                    message: format!("icon size set to {}", self.dock.config.icon_size),
+                    config: None,
+                }
+            }
+            IpcCommand::SetMagnification { enabled, scale } => {
+                self.dock.config.magnification_enabled = enabled;
+                if let Some(s) = scale {
+                    self.dock.config.magnification_scale = s.clamp(1.0, 2.2);
+                }
+                let _ = self.dock.config.save();
+                self.need_redraw = true;
+                IpcResponse {
+                    ok: true,
+                    message: format!(
+                        "magnification {} (scale {:.2})",
+                        if enabled { "enabled" } else { "disabled" },
+                        self.dock.config.magnification_scale
+                    ),
+                    config: None,
+                }
+            }
+            IpcCommand::SetBounce { enabled } => {
+                self.dock.config.bounce_enabled = enabled;
+                let _ = self.dock.config.save();
+                IpcResponse {
+                    ok: true,
+                    message: format!(
+                        "launch bounce {}",
+                        if enabled { "enabled" } else { "disabled" }
+                    ),
+                    config: None,
+                }
+            }
+            IpcCommand::SetAnimationSpeed { speed } => {
+                self.dock.config.animation_speed = speed.clamp(0.25, 3.0);
+                let _ = self.dock.config.save();
+                IpcResponse {
+                    ok: true,
+                    message: format!("animation speed set to {:.2}", self.dock.config.animation_speed),
+                    config: None,
+                }
+            }
+            IpcCommand::Pin { app_id } => {
+                if !self
+                    .dock
+                    .config
+                    .pinned_apps
+                    .iter()
+                    .any(|p| p.eq_ignore_ascii_case(&app_id))
+                {
+                    self.dock.config.pinned_apps.push(app_id.clone());
+                    let _ = self.dock.config.save();
+                    self.dock.rebuild_items();
+                    self.need_redraw = true;
+                }
+                IpcResponse {
+                    ok: true,
+                    message: format!("pinned {app_id}"),
+                    config: None,
+                }
+            }
+            IpcCommand::Unpin { app_id } => {
+                self.dock
+                    .config
+                    .pinned_apps
+                    .retain(|p| !p.eq_ignore_ascii_case(&app_id));
+                let _ = self.dock.config.save();
+                self.dock.rebuild_items();
+                self.need_redraw = true;
+                IpcResponse {
+                    ok: true,
+                    message: format!("unpinned {app_id}"),
+                    config: None,
+                }
+            }
+            IpcCommand::Reload => {
+                self.dock.config = Config::load();
+                self.dock.rebuild_items();
+                self.need_redraw = true;
+                IpcResponse {
+                    ok: true,
+                    message: "reloaded config".to_string(),
+                    config: None,
+                }
+            }
+            IpcCommand::Status => IpcResponse {
+                ok: true,
+                message: "running".to_string(),
+                config: Some(self.dock.config.clone()),
+            },
+            IpcCommand::Quit => {
+                self.should_quit = true;
+                IpcResponse {
+                    ok: true,
+                    message: "stopping drizzle daemon".to_string(),
+                    config: None,
+                }
+            }
+        };
+        ipc::write_response(stream, &resp);
+    }
+}
+
+pub fn run_daemon() -> Result<(), String> {
+    let conn = Connection::connect_to_env()
+        .map_err(|e| format!("failed to connect to Wayland display: {e}"))?;
+    let (globals, event_queue) =
+        registry_queue_init(&conn).map_err(|e| format!("registry init failed: {e}"))?;
+    let qh = event_queue.handle();
+
+    let compositor_state =
+        CompositorState::bind(&globals, &qh).map_err(|e| format!("wl_compositor missing: {e}"))?;
+    let layer_shell =
+        LayerShell::bind(&globals, &qh).map_err(|e| format!("wlr-layer-shell missing: {e}"))?;
+    let seat_state = SeatState::new(&globals, &qh);
+    let output_state = OutputState::new(&globals, &qh);
+    let registry_state = RegistryState::new(&globals);
+
+    let surface = compositor_state.create_surface(&qh);
+    let layer = layer_shell.create_layer_surface(
+        &qh,
+        surface,
+        Layer::Overlay,
+        Some("drizzle-dock"),
+        None,
+    );
+    layer.set_anchor(Anchor::BOTTOM);
+    layer.set_size(SURFACE_WIDTH, SURFACE_HEIGHT);
+    layer.set_exclusive_zone(-1);
+    layer.set_keyboard_interactivity(KeyboardInteractivity::None);
+    layer.commit();
+
+    let (ipc_tx, ipc_rx) = mpsc::channel();
+    ipc::start_ipc_server(ipc_tx)?;
+
+    let (niri_tx, niri_rx) = mpsc::channel();
+    niri::start_event_stream(niri_tx);
+
+    let config = Config::load();
+    let dock = DockState::new(config);
+
+    let mut app = App {
+        registry_state,
+        seat_state,
+        output_state,
+        compositor_state,
+        layer,
+        pointer: None,
+        egl: None,
+        renderer: None,
+        dock,
+        configured: false,
+        frame_pending: false,
+        need_redraw: true,
+        should_quit: false,
+        last_input_rect: (0, 0, 0, 0),
+        scale_factor: 1,
+    };
+
+    let mut event_loop: EventLoop<App> =
+        EventLoop::try_new().map_err(|e| format!("calloop init failed: {e}"))?;
+    WaylandSource::new(conn.clone(), event_queue)
+        .insert(event_loop.handle())
+        .map_err(|e| format!("WaylandSource insert failed: {e}"))?;
+
+    loop {
+        let timeout = if app.need_redraw && !app.frame_pending {
+            Duration::from_millis(4)
+        } else if app.need_redraw {
+            Duration::from_millis(8)
+        } else {
+            Duration::from_millis(50)
+        };
+
+        event_loop
+            .dispatch(timeout, &mut app)
+            .map_err(|e| format!("event loop error: {e}"))?;
+
+        while let Ok(ev) = niri_rx.try_recv() {
+            app.dock.handle_niri_event(ev);
+            app.need_redraw = true;
+        }
+        while let Ok((cmd, stream)) = ipc_rx.try_recv() {
+            app.handle_ipc(cmd, stream);
+        }
+
+        if app.should_quit {
+            break;
+        }
+
+        if app.configured && app.egl.is_none() {
+            let w = app.dock.surface_width as i32;
+            let h = app.dock.surface_height as i32;
+            let egl = EglContext::new(&conn, app.layer.wl_surface(), w, h)?;
+            let gl = unsafe {
+                glow::Context::from_loader_function(|s| egl.get_proc_address(s))
+            };
+            let renderer = unsafe { Renderer::new(gl)? };
+            app.egl = Some(egl);
+            app.renderer = Some(renderer);
+        }
+
+        if app.need_redraw && !app.frame_pending {
+            app.draw(&qh);
+        }
+    }
+
+    let _ = std::fs::remove_file(ipc::socket_path());
+    Ok(())
+}
+
+impl CompositorHandler for App {
+    fn scale_factor_changed(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        _surface: &wl_surface::WlSurface,
+        new_factor: i32,
+    ) {
+        self.scale_factor = new_factor.max(1);
+    }
+
+    fn transform_changed(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        _surface: &wl_surface::WlSurface,
+        _new_transform: wl_output::Transform,
+    ) {
+    }
+
+    fn frame(
+        &mut self,
+        _conn: &Connection,
+        qh: &QueueHandle<Self>,
+        _surface: &wl_surface::WlSurface,
+        _time: u32,
+    ) {
+        self.frame_pending = false;
+        if self.need_redraw {
+            self.draw(qh);
+        }
+    }
+
+    fn surface_enter(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        _surface: &wl_surface::WlSurface,
+        _output: &wl_output::WlOutput,
+    ) {
+    }
+
+    fn surface_leave(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        _surface: &wl_surface::WlSurface,
+        _output: &wl_output::WlOutput,
+    ) {
+    }
+}
+
+impl OutputHandler for App {
+    fn output_state(&mut self) -> &mut OutputState {
+        &mut self.output_state
+    }
+    fn new_output(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        _output: wl_output::WlOutput,
+    ) {
+    }
+    fn update_output(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        _output: wl_output::WlOutput,
+    ) {
+    }
+    fn output_destroyed(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        _output: wl_output::WlOutput,
+    ) {
+    }
+}
+
+impl LayerShellHandler for App {
+    fn closed(&mut self, _conn: &Connection, _qh: &QueueHandle<Self>, _layer: &LayerSurface) {
+        self.should_quit = true;
+    }
+
+    fn configure(
+        &mut self,
+        _conn: &Connection,
+        qh: &QueueHandle<Self>,
+        _layer: &LayerSurface,
+        configure: LayerSurfaceConfigure,
+        _serial: u32,
+    ) {
+        let w = if configure.new_size.0 > 0 {
+            configure.new_size.0
+        } else {
+            SURFACE_WIDTH
+        };
+        let h = if configure.new_size.1 > 0 {
+            configure.new_size.1
+        } else {
+            SURFACE_HEIGHT
+        };
+        self.dock.surface_width = w as f32;
+        self.dock.surface_height = h as f32;
+        if let Some(egl) = &self.egl {
+            egl.resize(w as i32, h as i32);
+        }
+        self.configured = true;
+        self.need_redraw = true;
+        self.draw(qh);
+    }
+}
+
+impl SeatHandler for App {
+    fn seat_state(&mut self) -> &mut SeatState {
+        &mut self.seat_state
+    }
+    fn new_seat(&mut self, _conn: &Connection, _qh: &QueueHandle<Self>, _seat: wl_seat::WlSeat) {}
+    fn new_capability(
+        &mut self,
+        _conn: &Connection,
+        qh: &QueueHandle<Self>,
+        seat: wl_seat::WlSeat,
+        capability: Capability,
+    ) {
+        if capability == Capability::Pointer && self.pointer.is_none() {
+            self.pointer = self.seat_state.get_pointer(qh, &seat).ok();
+        }
+    }
+    fn remove_capability(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        _seat: wl_seat::WlSeat,
+        capability: Capability,
+    ) {
+        if capability == Capability::Pointer {
+            if let Some(p) = self.pointer.take() {
+                p.release();
+            }
+        }
+    }
+    fn remove_seat(&mut self, _conn: &Connection, _qh: &QueueHandle<Self>, _seat: wl_seat::WlSeat) {}
+}
+
+impl PointerHandler for App {
+    fn pointer_frame(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        _pointer: &wl_pointer::WlPointer,
+        events: &[PointerEvent],
+    ) {
+        for event in events {
+            let (x, y) = (event.position.0 as f32, event.position.1 as f32);
+            match event.kind {
+                PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
+                    self.dock.on_pointer_move(x, y);
+                    self.need_redraw = true;
+                }
+                PointerEventKind::Leave { .. } => {
+                    self.dock.on_pointer_leave();
+                    self.need_redraw = true;
+                }
+                PointerEventKind::Press { button, .. } => {
+                    if button == BTN_LEFT {
+                        self.dock.on_left_click();
+                        self.need_redraw = true;
+                    } else if button == BTN_RIGHT {
+                        self.dock.on_right_click();
+                        self.need_redraw = true;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+impl ProvidesRegistryState for App {
+    fn registry(&mut self) -> &mut RegistryState {
+        &mut self.registry_state
+    }
+    registry_handlers![OutputState, SeatState];
+}
+
+delegate_compositor!(App);
+delegate_output!(App);
+delegate_layer!(App);
+delegate_seat!(App);
+delegate_pointer!(App);
+delegate_registry!(App);
