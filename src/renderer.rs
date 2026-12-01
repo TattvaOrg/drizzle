@@ -29,6 +29,8 @@ precision mediump float;
 varying vec2 v_uv;
 varying vec2 v_local;
 
+uniform vec2 u_viewport;
+uniform vec4 u_rect;
 uniform vec2 u_size;
 uniform float u_radius;
 uniform vec4 u_bg;
@@ -39,10 +41,34 @@ uniform vec4 u_inner_glow;
 uniform float u_shadow_alpha;
 uniform float u_is_glass;
 uniform float u_pad;
+uniform sampler2D u_backdrop;
+uniform float u_has_backdrop;
 
 float sd_round_box(vec2 p, vec2 b, float r) {
     vec2 q = abs(p) - b + vec2(r);
     return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
+}
+
+vec2 sd_round_box_grad(vec2 p, vec2 b, float r) {
+    float e = 1.0;
+    float dx = sd_round_box(p + vec2(e, 0.0), b, r) - sd_round_box(p - vec2(e, 0.0), b, r);
+    float dy = sd_round_box(p + vec2(0.0, e), b, r) - sd_round_box(p - vec2(0.0, e), b, r);
+    vec2 g = vec2(dx, dy);
+    float len = length(g);
+    return len > 0.0001 ? g / len : vec2(0.0, 1.0);
+}
+
+vec3 sample_backdrop_blur(vec2 uv, float spread) {
+    vec3 acc = texture2D(u_backdrop, uv).rgb * 0.24;
+    acc += texture2D(u_backdrop, clamp(uv + vec2( spread,  0.0), 0.002, 0.998)).rgb * 0.12;
+    acc += texture2D(u_backdrop, clamp(uv + vec2(-spread,  0.0), 0.002, 0.998)).rgb * 0.12;
+    acc += texture2D(u_backdrop, clamp(uv + vec2( 0.0,  spread), 0.002, 0.998)).rgb * 0.12;
+    acc += texture2D(u_backdrop, clamp(uv + vec2( 0.0, -spread), 0.002, 0.998)).rgb * 0.12;
+    acc += texture2D(u_backdrop, clamp(uv + vec2( spread,  spread) * 0.75, 0.002, 0.998)).rgb * 0.07;
+    acc += texture2D(u_backdrop, clamp(uv + vec2(-spread,  spread) * 0.75, 0.002, 0.998)).rgb * 0.07;
+    acc += texture2D(u_backdrop, clamp(uv + vec2( spread, -spread) * 0.75, 0.002, 0.998)).rgb * 0.07;
+    acc += texture2D(u_backdrop, clamp(uv + vec2(-spread, -spread) * 0.75, 0.002, 0.998)).rgb * 0.07;
+    return acc;
 }
 
 void main() {
@@ -52,34 +78,79 @@ void main() {
     float d = sd_round_box(p, inner_size * 0.5, u_radius);
 
     // Soft ambient shadow outside the pill
-    float shadow_d = sd_round_box(p - vec2(0.0, 4.0), inner_size * 0.5, u_radius);
-    float shadow = exp(-max(shadow_d, 0.0) * 0.14) * u_shadow_alpha;
+    float shadow_d = sd_round_box(p - vec2(0.0, 5.0), inner_size * 0.5, u_radius);
+    float shadow = exp(-max(shadow_d, 0.0) * 0.13) * u_shadow_alpha;
 
     // Anti-aliased pill mask
     float body_mask = smoothstep(0.75, -0.75, d);
 
-    // Normalized vertical coordinate inside the pill (0 = top, 1 = bottom)
+    // Normalized coordinates inside the pill (0..1)
     float ny = clamp((v_local.y - u_pad) / max(inner_size.y, 1.0), 0.0, 1.0);
     float nx = clamp((v_local.x - u_pad) / max(inner_size.x, 1.0), 0.0, 1.0);
 
     vec4 base = mix(u_bg_top, u_bg, ny);
 
-    // Liquid glass specular sheen & inner edge refraction
+    if (u_is_glass > 0.5 && u_has_backdrop > 0.5) {
+        vec2 bg_uv = vec2(
+            clamp((u_rect.x + v_local.x) / max(u_viewport.x, 1.0), 0.002, 0.998),
+            clamp(ny, 0.02, 0.98)
+        );
+        vec2 normal = sd_round_box_grad(p, inner_size * 0.5, u_radius);
+        // Meniscus lens curve: flat & crystal clear in center, refracts strongly near curved perimeter
+        float meniscus = smoothstep(-22.0, 0.0, d);
+        float lens_curve = pow(meniscus, 1.65);
+
+        if (u_is_glass > 1.5) {
+            // Frosted blur theme
+            vec2 refracted = clamp(bg_uv - normal * lens_curve * 0.015, 0.002, 0.998);
+            vec3 blurred = sample_backdrop_blur(refracted, 0.012);
+            base.rgb = mix(blurred, base.rgb, base.a);
+            base.a = 0.94;
+        } else {
+            // Pure optical liquid glass refraction + subtle chromatic dispersion at meniscus
+            float bend = lens_curve * 0.065;
+            vec2 uv_r = clamp(bg_uv - normal * bend * 1.08, 0.002, 0.998);
+            vec2 uv_g = clamp(bg_uv - normal * bend * 1.00, 0.002, 0.998);
+            vec2 uv_b = clamp(bg_uv - normal * bend * 0.92, 0.002, 0.998);
+
+            // Slight softening only in the curved bevel, razor-clear in center
+            vec3 refracted;
+            refracted.r = texture2D(u_backdrop, uv_r).r;
+            refracted.g = texture2D(u_backdrop, uv_g).g;
+            refracted.b = texture2D(u_backdrop, uv_b).b;
+
+            base.rgb = mix(refracted, base.rgb, base.a);
+            base.a = 0.96;
+        }
+    }
+
+    // 3D curved glass bevel & specular meniscus highlights
     if (u_is_glass > 0.5) {
-        float sheen = exp(-pow((ny - 0.16) * 4.5, 2.0)) * 0.10;
-        float horiz = 1.0 - pow(abs(nx - 0.5) * 2.0, 2.2) * 0.45;
+        float bevel = smoothstep(-16.0, -0.5, d);
+        // Soft curved top-edge specular sheen (stronger at rounded corners & upper arc)
+        float upper_arc = pow(1.0 - ny, 2.0);
+        float corner_boost = 0.55 + 0.45 * pow(abs(nx - 0.5) * 2.0, 1.8);
+        float top_sheen = bevel * upper_arc * corner_boost * 0.28;
+        base.rgb += vec3(top_sheen);
+
+        // Subtle lower-edge internal bounce light
+        float lower_arc = pow(ny, 3.0);
+        float bottom_caustic = smoothstep(-7.0, -0.5, d) * lower_arc * 0.14;
+        base.rgb += vec3(bottom_caustic);
+
+        // Gentle center specular band
+        float sheen = exp(-pow((ny - 0.14) * 5.0, 2.0)) * 0.07;
+        float horiz = 1.0 - pow(abs(nx - 0.5) * 2.0, 2.2) * 0.5;
         base.rgb += vec3(sheen * horiz);
-        base.a = clamp(base.a + sheen * 0.08, 0.0, 0.96);
 
         if (u_inner_glow.a > 0.005) {
             float inner_caustic = smoothstep(-10.0, -0.5, d) * (1.0 - smoothstep(-0.5, 0.5, d));
             base.rgb = mix(base.rgb, u_inner_glow.rgb, inner_caustic * u_inner_glow.a);
         }
 
-        // Frosted blur micro-grain when u_is_glass > 1.5
         if (u_is_glass > 1.5) {
             float grain = fract(sin(dot(floor(v_local), vec2(12.9898, 78.233))) * 43758.5453);
-            base.rgb += vec3((grain - 0.5) * 0.035);
+            base.rgb += vec3((grain - 0.5) * 0.03);
         }
     }
 
@@ -146,6 +217,8 @@ pub struct Renderer {
     solid_prog: glow::Program,
     icon_textures: HashMap<String, glow::Texture>,
     text_textures: HashMap<String, TextTexture>,
+    backdrop_tex: Option<glow::Texture>,
+    has_backdrop: bool,
     font: Option<FontArc>,
 }
 
@@ -185,8 +258,31 @@ impl Renderer {
             solid_prog,
             icon_textures: HashMap::new(),
             text_textures: HashMap::new(),
+            backdrop_tex: None,
+            has_backdrop: false,
             font,
         })
+    }
+
+    pub unsafe fn update_backdrop(&mut self, width: u32, height: u32, rgba: &[u8]) {
+        if let Some(tex) = self.backdrop_tex {
+            self.gl.bind_texture(glow::TEXTURE_2D, Some(tex));
+            self.gl.tex_image_2d(
+                glow::TEXTURE_2D,
+                0,
+                glow::RGBA as i32,
+                width as i32,
+                height as i32,
+                0,
+                glow::RGBA,
+                glow::UNSIGNED_BYTE,
+                Some(rgba),
+            );
+        } else {
+            let tex = upload_rgba_texture(&self.gl, width, height, rgba);
+            self.backdrop_tex = Some(tex);
+        }
+        self.has_backdrop = true;
     }
 
     pub unsafe fn begin_frame(&self, width: i32, height: i32) {
@@ -217,6 +313,18 @@ impl Renderer {
         self.uniform_4f(self.glass_prog, "u_inner_glow", colors.inner_glow);
         self.uniform_1f(self.glass_prog, "u_shadow_alpha", colors.shadow_alpha);
         self.uniform_1f(self.glass_prog, "u_is_glass", colors.is_glass);
+        self.uniform_1f(
+            self.glass_prog,
+            "u_has_backdrop",
+            if self.has_backdrop { 1.0 } else { 0.0 },
+        );
+        if let Some(tex) = self.backdrop_tex {
+            self.gl.active_texture(glow::TEXTURE0);
+            self.gl.bind_texture(glow::TEXTURE_2D, Some(tex));
+            if let Some(loc) = self.gl.get_uniform_location(self.glass_prog, "u_backdrop") {
+                self.gl.uniform_1_i32(Some(&loc), 0);
+            }
+        }
         self.gl.draw_arrays(glow::TRIANGLES, 0, 6);
     }
 

@@ -1,4 +1,4 @@
-use crate::config::Config;
+use crate::config::{Config, ThemePreset};
 use crate::dock::DockState;
 use crate::ipc::{self, IpcCommand, IpcResponse};
 use crate::niri;
@@ -11,6 +11,7 @@ use smithay_client_toolkit::delegate_output;
 use smithay_client_toolkit::delegate_pointer;
 use smithay_client_toolkit::delegate_registry;
 use smithay_client_toolkit::delegate_seat;
+use smithay_client_toolkit::delegate_shm;
 use smithay_client_toolkit::output::{OutputHandler, OutputState};
 use smithay_client_toolkit::reexports::calloop::EventLoop;
 use smithay_client_toolkit::reexports::calloop_wayland_source::WaylandSource;
@@ -23,13 +24,19 @@ use smithay_client_toolkit::shell::wlr_layer::{
     LayerSurfaceConfigure,
 };
 use smithay_client_toolkit::shell::WaylandSurface;
+use smithay_client_toolkit::shm::slot::{Buffer as ShmBuffer, SlotPool};
+use smithay_client_toolkit::shm::{Shm, ShmHandler};
 use std::os::unix::net::UnixStream;
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use wayland_client::globals::registry_queue_init;
-use wayland_client::protocol::{wl_output, wl_pointer, wl_seat, wl_surface};
-use wayland_client::{Connection, Proxy, QueueHandle};
+use wayland_client::protocol::{wl_output, wl_pointer, wl_seat, wl_shm, wl_surface};
+use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum};
 use wayland_egl::WlEglSurface;
+use wayland_protocols_wlr::screencopy::v1::client::{
+    zwlr_screencopy_frame_v1::{self, ZwlrScreencopyFrameV1},
+    zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1,
+};
 
 const SURFACE_WIDTH: u32 = 1280;
 const SURFACE_HEIGHT: u32 = 210;
@@ -126,11 +133,27 @@ impl EglContext {
     }
 }
 
+struct BackdropCapture {
+    pool: SlotPool,
+    buffer: Option<ShmBuffer>,
+    width: u32,
+    height: u32,
+    stride: u32,
+    format: wl_shm::Format,
+    rgba_scratch: Vec<u8>,
+}
+
 struct App {
     registry_state: RegistryState,
     seat_state: SeatState,
     output_state: OutputState,
     compositor_state: CompositorState,
+    shm: Shm,
+    screencopy: Option<ZwlrScreencopyManagerV1>,
+    backdrop: Option<BackdropCapture>,
+    capture_in_flight: bool,
+    last_capture: Instant,
+
     layer: LayerSurface,
     pointer: Option<wl_pointer::WlPointer>,
 
@@ -324,6 +347,8 @@ pub fn run_daemon() -> Result<(), String> {
         CompositorState::bind(&globals, &qh).map_err(|e| format!("wl_compositor missing: {e}"))?;
     let layer_shell =
         LayerShell::bind(&globals, &qh).map_err(|e| format!("wlr-layer-shell missing: {e}"))?;
+    let shm = Shm::bind(&globals, &qh).map_err(|e| format!("wl_shm missing: {e}"))?;
+    let screencopy: Option<ZwlrScreencopyManagerV1> = globals.bind(&qh, 1..=3, ()).ok();
     let seat_state = SeatState::new(&globals, &qh);
     let output_state = OutputState::new(&globals, &qh);
     let registry_state = RegistryState::new(&globals);
@@ -356,6 +381,11 @@ pub fn run_daemon() -> Result<(), String> {
         seat_state,
         output_state,
         compositor_state,
+        shm,
+        screencopy,
+        backdrop: None,
+        capture_in_flight: false,
+        last_capture: Instant::now() - Duration::from_secs(10),
         layer,
         pointer: None,
         egl: None,
@@ -415,6 +445,8 @@ pub fn run_daemon() -> Result<(), String> {
         if app.need_redraw && !app.frame_pending {
             app.draw(&qh);
         }
+
+        app.maybe_capture_backdrop(&qh);
     }
 
     let _ = std::fs::remove_file(ipc::socket_path());
@@ -600,6 +632,185 @@ impl PointerHandler for App {
     }
 }
 
+impl App {
+    fn maybe_capture_backdrop(&mut self, qh: &QueueHandle<Self>) {
+        if self.capture_in_flight || !self.configured || self.renderer.is_none() {
+            return;
+        }
+        if self.dock.hide_spring.value > 0.95 {
+            return;
+        }
+        let needs_backdrop = matches!(
+            self.dock.config.theme,
+            ThemePreset::Liquid
+                | ThemePreset::LiquidLight
+                | ThemePreset::LiquidDark
+                | ThemePreset::Blur
+        );
+        if !needs_backdrop || self.last_capture.elapsed() < Duration::from_millis(250) {
+            return;
+        }
+        let Some(mgr) = &self.screencopy else {
+            return;
+        };
+        let Some(output) = self.output_state.outputs().next() else {
+            return;
+        };
+        let Some(info) = self.output_state.info(&output) else {
+            return;
+        };
+        let (out_w, out_h) = info.logical_size.unwrap_or((1920, 1080));
+        let cap_w = (self.dock.surface_width as i32).min(out_w).max(64);
+        let cap_h = 84.min(out_h / 4).max(16);
+        let cap_x = ((out_w - cap_w) / 2).max(0);
+        // Sample the strip right above the dock pill so the dock itself is never captured
+        let cap_y = (out_h - self.dock.surface_height as i32 - 4).max(0);
+
+        self.capture_in_flight = true;
+        self.last_capture = Instant::now();
+        let _ = mgr.capture_output_region(0, &output, cap_x, cap_y, cap_w, cap_h, qh, ());
+    }
+}
+
+impl ShmHandler for App {
+    fn shm_state(&mut self) -> &mut Shm {
+        &mut self.shm
+    }
+}
+
+impl Dispatch<ZwlrScreencopyManagerV1, ()> for App {
+    fn event(
+        _state: &mut Self,
+        _proxy: &ZwlrScreencopyManagerV1,
+        _event: <ZwlrScreencopyManagerV1 as Proxy>::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<ZwlrScreencopyFrameV1, ()> for App {
+    fn event(
+        state: &mut Self,
+        frame: &ZwlrScreencopyFrameV1,
+        event: zwlr_screencopy_frame_v1::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        match event {
+            zwlr_screencopy_frame_v1::Event::Buffer {
+                format,
+                width,
+                height,
+                stride,
+            } => {
+                let WEnum::Value(fmt) = format else {
+                    state.capture_in_flight = false;
+                    frame.destroy();
+                    return;
+                };
+                if !matches!(
+                    fmt,
+                    wl_shm::Format::Xrgb8888
+                        | wl_shm::Format::Argb8888
+                        | wl_shm::Format::Xbgr8888
+                        | wl_shm::Format::Abgr8888
+                ) {
+                    state.capture_in_flight = false;
+                    frame.destroy();
+                    return;
+                }
+
+                let byte_size = (stride * height) as usize;
+                let needs_new = state
+                    .backdrop
+                    .as_ref()
+                    .map(|b| {
+                        b.width != width || b.height != height || b.stride != stride || b.format != fmt
+                    })
+                    .unwrap_or(true);
+
+                if needs_new {
+                    if let Ok(pool) = SlotPool::new(byte_size.max(4096), &state.shm) {
+                        state.backdrop = Some(BackdropCapture {
+                            pool,
+                            buffer: None,
+                            width,
+                            height,
+                            stride,
+                            format: fmt,
+                            rgba_scratch: vec![0u8; (width * height * 4) as usize],
+                        });
+                    }
+                }
+
+                if let Some(cap) = &mut state.backdrop {
+                    if let Ok((buf, _)) =
+                        cap.pool
+                            .create_buffer(width as i32, height as i32, stride as i32, fmt)
+                    {
+                        frame.copy(buf.wl_buffer());
+                        cap.buffer = Some(buf);
+                        return;
+                    }
+                }
+                state.capture_in_flight = false;
+                frame.destroy();
+            }
+            zwlr_screencopy_frame_v1::Event::Ready { .. } => {
+                if let (Some(cap), Some(renderer)) = (&mut state.backdrop, &mut state.renderer) {
+                    if let Some(buf) = &cap.buffer {
+                        if let Some(slice) = buf.canvas(&mut cap.pool) {
+                            let w = cap.width as usize;
+                            let h = cap.height as usize;
+                            let stride = cap.stride as usize;
+                            let is_bgr = matches!(
+                                cap.format,
+                                wl_shm::Format::Xrgb8888 | wl_shm::Format::Argb8888
+                            );
+                            for y in 0..h {
+                                let row = &slice[y * stride..y * stride + w * 4];
+                                let dst = &mut cap.rgba_scratch[y * w * 4..(y + 1) * w * 4];
+                                for (src_px, dst_px) in row.chunks_exact(4).zip(dst.chunks_exact_mut(4))
+                                {
+                                    if is_bgr {
+                                        dst_px[0] = src_px[2];
+                                        dst_px[1] = src_px[1];
+                                        dst_px[2] = src_px[0];
+                                    } else {
+                                        dst_px[0] = src_px[0];
+                                        dst_px[1] = src_px[1];
+                                        dst_px[2] = src_px[2];
+                                    }
+                                    dst_px[3] = 255;
+                                }
+                            }
+                            unsafe {
+                                renderer.update_backdrop(
+                                    cap.width,
+                                    cap.height,
+                                    &cap.rgba_scratch,
+                                );
+                            }
+                            state.need_redraw = true;
+                        }
+                    }
+                    cap.buffer = None;
+                }
+                state.capture_in_flight = false;
+                frame.destroy();
+            }
+            zwlr_screencopy_frame_v1::Event::Failed => {
+                state.capture_in_flight = false;
+                frame.destroy();
+            }
+            _ => {}
+        }
+    }
+}
+
 impl ProvidesRegistryState for App {
     fn registry(&mut self) -> &mut RegistryState {
         &mut self.registry_state
@@ -612,4 +823,5 @@ delegate_output!(App);
 delegate_layer!(App);
 delegate_seat!(App);
 delegate_pointer!(App);
+delegate_shm!(App);
 delegate_registry!(App);

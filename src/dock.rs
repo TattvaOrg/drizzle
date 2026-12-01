@@ -664,7 +664,7 @@ impl DockState {
             self.pill_rect[2] + SHADOW_PAD * 2.0,
             self.pill_rect[3] + SHADOW_PAD * 2.0,
         ];
-        let radius = (self.pill_rect[3] * 0.34).min(24.0);
+        let radius = (self.pill_rect[3] * 0.48).min(36.0);
         renderer.draw_glass_pill(vp, pill, radius, SHADOW_PAD, &colors);
 
         let icon_size = self.config.icon_size;
