@@ -29,8 +29,8 @@ precision mediump float;
 varying vec2 v_uv;
 varying vec2 v_local;
 
-uniform vec2 u_viewport;
-uniform vec4 u_rect;
+uniform highp vec2 u_viewport;
+uniform highp vec4 u_rect;
 uniform vec2 u_size;
 uniform float u_radius;
 uniform vec4 u_bg;

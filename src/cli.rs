@@ -311,6 +311,9 @@ fn start_service(enable_reboot: bool) -> Result<(), String> {
     if enable_reboot {
         let _ = fs::remove_file(&marker);
         if has_systemd_unit() {
+            let _ = Command::new("systemctl")
+                .args(["--user", "reset-failed", "drizzle.service"])
+                .status();
             let status = Command::new("systemctl")
                 .args(["--user", "enable", "--now", "drizzle.service"])
                 .status();
@@ -318,10 +321,14 @@ fn start_service(enable_reboot: bool) -> Result<(), String> {
                 println!("drizzle enabled on reboot and started");
                 return Ok(());
             }
+            return Err("failed to start drizzle.service (check 'journalctl --user -u drizzle.service -n 20')".to_string());
         }
     }
 
     if has_systemd_unit() {
+        let _ = Command::new("systemctl")
+            .args(["--user", "reset-failed", "drizzle.service"])
+            .status();
         let status = Command::new("systemctl")
             .args(["--user", "start", "drizzle.service"])
             .status();
@@ -329,6 +336,7 @@ fn start_service(enable_reboot: bool) -> Result<(), String> {
             println!("drizzle started");
             return Ok(());
         }
+        return Err("failed to start drizzle.service (check 'journalctl --user -u drizzle.service -n 20')".to_string());
     }
 
     if ipc::send_command(&IpcCommand::Status).is_ok() {
@@ -381,6 +389,9 @@ fn restart_service() -> Result<(), String> {
         );
     }
     if has_systemd_unit() {
+        let _ = Command::new("systemctl")
+            .args(["--user", "reset-failed", "drizzle.service"])
+            .status();
         let status = Command::new("systemctl")
             .args(["--user", "restart", "drizzle.service"])
             .status();
@@ -388,6 +399,7 @@ fn restart_service() -> Result<(), String> {
             println!("drizzle restarted");
             return Ok(());
         }
+        return Err("failed to restart drizzle.service (check 'journalctl --user -u drizzle.service -n 20')".to_string());
     }
     let _ = ipc::send_command(&IpcCommand::Quit);
     std::thread::sleep(std::time::Duration::from_millis(250));
