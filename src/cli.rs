@@ -436,6 +436,7 @@ fn update_drizzle() -> Result<(), String> {
         }
         let install = Command::new("bash")
             .arg(dir.join("install.sh"))
+            .arg("--local")
             .status()
             .map_err(|e| format!("install.sh failed: {e}"))?;
         if !install.success() {

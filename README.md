@@ -22,21 +22,39 @@ A lightweight, low-RAM, macOS-inspired Liquid Glass dock for Wayland, built in R
 
 ## Installation
 
-### Requirements
-
-- `cargo` and `rustc`
-- Wayland compositor supporting `wlr-layer-shell` (tested for `niri`)
-- `libEGL` / OpenGL ES drivers (Mesa)
-
-### Build and Install
+### Quick Install
 
 ```bash
-git clone https://github.com/TattvaOrg/drizzle.git
-cd drizzle
-./install.sh
+curl -fsSL https://raw.githubusercontent.com/TattvaOrg/drizzle/main/install.sh -o install.sh
+bash install.sh
 ```
 
-This builds `drizzle` in release mode, installs it to `~/.local/bin/drizzle`, and installs the `drizzle.service` systemd user unit.
+The installer lets you choose between:
+
+1. **Install latest release (recommended)**: Downloads the pre-compiled binary directly from the latest GitHub Release (no Rust toolchain required).
+2. **Install from main branch directly (dev only)**: Downloads the latest automated `dev-main` CI build from `main` (or builds from `main` source if no CI build exists yet).
+
+You can also pass flags non-interactively:
+
+```bash
+./install.sh --release   # Latest stable release binary (recommended)
+./install.sh --main      # Latest main branch CI build or source (dev only)
+./install.sh --local     # Build from your current local checkout
+```
+
+Both modes install `drizzle` to `~/.local/bin/drizzle` and enable `drizzle.service` under `systemd --user`.
+
+### Runtime Requirements
+
+- Wayland compositor supporting `wlr-layer-shell` (tested for `niri`)
+- `libEGL` / OpenGL ES drivers (Mesa)
+- `cargo` and `rustc` (only needed if compiling from source with `--local` or fallback `--main`)
+
+## CI and Releases
+
+- **Path-filtered CI** (`.github/workflows/ci.yml`): Runs on pull requests and pushes to `main` only when Rust files (`src/**`, `Cargo.toml`, `Cargo.lock`) change. Documentation-only (`.md`) changes do not trigger Rust compilation.
+- **Dev builds on `main`**: Merging or pushing Rust changes to `main` automatically compiles the release binary and updates the `dev-main` pre-release.
+- **Release builds** (`.github/workflows/release.yml`): Publishing a new GitHub Release automatically compiles `drizzle-linux-x86_64` and attaches it with `SHA256SUMS.txt` and `drizzle.service` to the release.
 
 ## CLI Usage
 
