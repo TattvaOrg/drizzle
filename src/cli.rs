@@ -48,18 +48,6 @@ pub enum Commands {
         side: String,
     },
 
-    /// Anchor dock to the bottom edge
-    Bottom,
-
-    /// Anchor dock to the top edge
-    Top,
-
-    /// Anchor dock to the left edge
-    Left,
-
-    /// Anchor dock to the right edge
-    Right,
-
     /// Set theme by name (liquid, liquid-light, liquid-dark, blur, transparent, total-dark, total-light)
     Theme {
         #[arg(value_name = "NAME")]
@@ -214,10 +202,6 @@ pub fn run() -> Result<(), String> {
             })?;
             apply_position(pos)
         }
-        Commands::Bottom => apply_position(DockPosition::Bottom),
-        Commands::Top => apply_position(DockPosition::Top),
-        Commands::Left => apply_position(DockPosition::Left),
-        Commands::Right => apply_position(DockPosition::Right),
 
         Commands::Theme { name } => {
             let theme = ThemePreset::from_name(&name).ok_or_else(|| {

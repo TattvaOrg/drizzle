@@ -166,6 +166,7 @@ struct App {
 
     layer: LayerSurface,
     current_namespace: &'static str,
+    current_position: DockPosition,
     pointer: Option<wl_pointer::WlPointer>,
 
     egl: Option<EglContext>,
@@ -184,18 +185,24 @@ struct App {
 impl App {
     fn recreate_layer_if_needed(&mut self, qh: &QueueHandle<Self>) {
         let desired_ns = layer_namespace(self.dock.config.theme);
-        if desired_ns == self.current_namespace {
+        let pos = self.dock.config.position;
+        if desired_ns == self.current_namespace && pos == self.current_position {
             return;
         }
         self.current_namespace = desired_ns;
+        self.current_position = pos;
         self.renderer = None;
         self.egl = None;
         self.configured = false;
         self.frame_pending = false;
         self.last_input_rect = (0, 0, 0, 0);
 
-        let pos = self.dock.config.position;
         let (w, h) = self.dock.desired_surface_size();
+        self.dock.surface_width = w as f32;
+        self.dock.surface_height = h as f32;
+        self.dock.pill_length_smoothed = 0.0;
+        self.dock.tick();
+
         let margin = self.dock.desired_edge_margin();
         let anchor = match pos {
             DockPosition::Bottom => Anchor::BOTTOM,
@@ -237,15 +244,16 @@ impl App {
         if next == self.last_layout {
             return;
         }
+        let size_changed = self.last_layout.1 != w || self.last_layout.2 != h;
         self.last_layout = next;
-        let anchor = match pos {
-            DockPosition::Bottom => Anchor::BOTTOM,
-            DockPosition::Top => Anchor::TOP,
-            DockPosition::Left => Anchor::LEFT,
-            DockPosition::Right => Anchor::RIGHT,
-        };
-        self.layer.set_anchor(anchor);
         self.layer.set_size(w, h);
+        if size_changed {
+            self.dock.surface_width = w as f32;
+            self.dock.surface_height = h as f32;
+            if let Some(egl) = &self.egl {
+                egl.resize(w as i32, h as i32);
+            }
+        }
         match pos {
             DockPosition::Bottom => self.layer.set_margin(0, 0, margin, 0),
             DockPosition::Top => self.layer.set_margin(margin, 0, 0, 0),
@@ -516,6 +524,7 @@ pub fn run_daemon() -> Result<(), String> {
         last_capture: Instant::now() - Duration::from_secs(10),
         layer,
         current_namespace: init_ns,
+        current_position: init_pos,
         pointer: None,
         egl: None,
         renderer: None,
