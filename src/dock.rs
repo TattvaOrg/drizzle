@@ -1,5 +1,7 @@
 use crate::animation::{damp, gaussian_magnify, launch_bounce_offset, Spring};
-use crate::config::{Config, DockPosition, ThemePreset, VisibilityMode};
+use crate::config::{
+    parse_hex_color, Config, DockPosition, ThemePreset, VisibilityMode, WindowGroupingMode,
+};
 use crate::desktop::DesktopIndex;
 use crate::icons::{IconImage, IconLoader};
 use crate::niri::{self, NiriEvent, NiriWindow, NiriWorkspace};
@@ -47,6 +49,25 @@ pub struct ContextMenu {
     pub hovered_idx: Option<usize>,
 }
 
+#[derive(Debug, Clone)]
+pub struct SwitcherEntry {
+    pub window_id: u64,
+    pub title: String,
+    pub is_focused: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct WindowSwitcher {
+    pub app_id: String,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub entries: Vec<SwitcherEntry>,
+    pub hovered_row: Option<usize>,
+    pub hovered_close: Option<usize>,
+}
+
 pub struct DockState {
     pub config: Config,
     pub desktop: DesktopIndex,
@@ -69,6 +90,7 @@ pub struct DockState {
     pub tooltip_alpha: f32,
     pub tooltip_axis: f32,
     pub context_menu: Option<ContextMenu>,
+    pub window_switcher: Option<WindowSwitcher>,
 
     pub last_tick: Instant,
     pub animating: bool,
@@ -104,6 +126,7 @@ impl DockState {
             tooltip_alpha: 0.0,
             tooltip_axis: 0.0,
             context_menu: None,
+            window_switcher: None,
             last_tick: Instant::now(),
             animating: true,
         };
@@ -175,7 +198,7 @@ impl DockState {
             .collect();
 
         let ws_idx_map: HashMap<u64, u8> = self.workspaces.iter().map(|ws| (ws.id, ws.idx)).collect();
-        let mut sorted_windows: Vec<&NiriWindow> = self.windows.iter().collect();
+        let mut sorted_windows: Vec<NiriWindow> = self.windows.clone();
         sorted_windows.sort_by_key(|w| {
             let ws_idx = w
                 .workspace_id
@@ -188,39 +211,65 @@ impl DockState {
             (ws_idx, pos[0], pos[1], w.id)
         });
 
-        let mut grouped: HashMap<String, Vec<(u64, bool)>> = HashMap::new();
-        let mut order_running: Vec<String> = Vec::new();
-        for w in sorted_windows {
-            let Some(app_id) = w.app_id.as_ref().filter(|s| !s.is_empty()) else {
-                continue;
-            };
-            let key = app_id.to_ascii_lowercase();
-            if !grouped.contains_key(&key) {
-                order_running.push(app_id.clone());
-            }
-            grouped.entry(key).or_default().push((w.id, w.is_focused));
-        }
-
         let pinned_apps = self.config.pinned_apps.clone();
         let mut new_items = Vec::new();
         let mut seen_keys = Vec::new();
 
-        // 1. Opened windows/apps first, ordered left-to-right (or top-to-bottom when vertical)
-        for app_id in order_running {
-            let key = app_id.to_ascii_lowercase();
-            if seen_keys.contains(&key) {
-                continue;
+        match self.config.window_grouping {
+            WindowGroupingMode::Badge => {
+                let mut grouped: HashMap<String, Vec<(u64, bool)>> = HashMap::new();
+                let mut order_running: Vec<String> = Vec::new();
+                for w in sorted_windows {
+                    let Some(app_id) = w.app_id.as_ref().filter(|s| !s.is_empty()) else {
+                        continue;
+                    };
+                    let key = app_id.to_ascii_lowercase();
+                    if !grouped.contains_key(&key) {
+                        order_running.push(app_id.clone());
+                    }
+                    grouped.entry(key).or_default().push((w.id, w.is_focused));
+                }
+
+                // 1. Opened windows/apps first, ordered left-to-right
+                for app_id in order_running {
+                    let key = app_id.to_ascii_lowercase();
+                    if seen_keys.contains(&key) {
+                        continue;
+                    }
+                    seen_keys.push(key.clone());
+                    let is_pinned = pinned_apps.iter().any(|p| p.eq_ignore_ascii_case(&app_id));
+                    let item = self.make_item(
+                        &app_id,
+                        is_pinned,
+                        grouped.get(&key).map(|v| v.as_slice()).unwrap_or(&[]),
+                        prev_scales.get(&key).copied().unwrap_or(1.0),
+                        prev_bounces.get(&key).copied().flatten(),
+                    );
+                    new_items.push(item);
+                }
             }
-            seen_keys.push(key.clone());
-            let is_pinned = pinned_apps.iter().any(|p| p.eq_ignore_ascii_case(&app_id));
-            let item = self.make_item(
-                &app_id,
-                is_pinned,
-                grouped.get(&key).map(|v| v.as_slice()).unwrap_or(&[]),
-                prev_scales.get(&key).copied().unwrap_or(1.0),
-                prev_bounces.get(&key).copied().flatten(),
-            );
-            new_items.push(item);
+            WindowGroupingMode::Separate => {
+                // 1. One dock icon per open window, ordered left-to-right
+                for w in &sorted_windows {
+                    let Some(app_id) = w.app_id.as_ref().filter(|s| !s.is_empty()) else {
+                        continue;
+                    };
+                    let key = app_id.to_ascii_lowercase();
+                    seen_keys.push(key.clone());
+                    let is_pinned = pinned_apps.iter().any(|p| p.eq_ignore_ascii_case(app_id));
+                    let mut item = self.make_item(
+                        app_id,
+                        is_pinned,
+                        &[(w.id, w.is_focused)],
+                        prev_scales.get(&key).copied().unwrap_or(1.0),
+                        prev_bounces.get(&key).copied().flatten(),
+                    );
+                    if let Some(title) = w.title.as_ref().filter(|t| !t.trim().is_empty()) {
+                        item.display_name = truncate_label(title, 28);
+                    }
+                    new_items.push(item);
+                }
+            }
         }
 
         // 2. Pinned apps that are not currently open
@@ -290,7 +339,7 @@ impl DockState {
     }
 
     pub fn should_hide(&self) -> bool {
-        if self.pointer_inside || self.context_menu.is_some() {
+        if self.pointer_inside || self.context_menu.is_some() || self.window_switcher.is_some() {
             return false;
         }
         match self.config.visibility {
@@ -596,7 +645,12 @@ impl DockState {
         }
 
         self.hovered_index = new_hovered;
-        let target_tt_alpha = if self.hovered_index.is_some() && self.context_menu.is_none() && !tight {
+        self.update_window_switcher();
+        let target_tt_alpha = if self.hovered_index.is_some()
+            && self.context_menu.is_none()
+            && self.window_switcher.is_none()
+            && !tight
+        {
             1.0
         } else {
             0.0
@@ -652,10 +706,28 @@ impl DockState {
     pub fn on_pointer_leave(&mut self) {
         self.pointer_inside = false;
         self.hovered_index = None;
+        self.window_switcher = None;
         self.animating = true;
     }
 
     pub fn on_left_click(&mut self) {
+        if let Some(sw) = self.window_switcher.take() {
+            if let Some(idx) = sw.hovered_close {
+                if let Some(entry) = sw.entries.get(idx) {
+                    niri::close_window(entry.window_id);
+                }
+                self.animating = true;
+                return;
+            }
+            if let Some(idx) = sw.hovered_row {
+                if let Some(entry) = sw.entries.get(idx) {
+                    niri::focus_window(entry.window_id);
+                }
+                self.animating = true;
+                return;
+            }
+        }
+
         if let Some(menu) = self.context_menu.take() {
             if let Some(idx) = menu.hovered_idx {
                 if let Some((_, action)) = menu.items.get(idx) {
@@ -804,6 +876,19 @@ impl DockState {
     pub fn input_rect(&self) -> (i32, i32, i32, i32) {
         if self.config.theme.is_compositor_glass() {
             return (0, 0, self.surface_width as i32, self.surface_height as i32);
+        }
+
+        if let Some(sw) = &self.window_switcher {
+            let min_x = self.pill_rect[0].min(sw.x) - 12.0;
+            let min_y = self.pill_rect[1].min(sw.y) - 12.0;
+            let max_x = (self.pill_rect[0] + self.pill_rect[2]).max(sw.x + sw.width) + 12.0;
+            let max_y = (self.pill_rect[1] + self.pill_rect[3]).max(sw.y + sw.height) + 12.0;
+            return (
+                min_x.max(0.0) as i32,
+                min_y.max(0.0) as i32,
+                (max_x - min_x).max(20.0) as i32,
+                (max_y - min_y).max(20.0) as i32,
+            );
         }
 
         if let Some(menu) = &self.context_menu {
@@ -970,6 +1055,33 @@ impl DockState {
                 };
                 renderer.draw_solid_round_rect(vp, [dot_x, dot_y, dot_w, dot_h], 2.0, dot_col);
             }
+
+            if self.config.window_grouping == WindowGroupingMode::Badge && item.window_ids.len() >= 2
+            {
+                let count_str = item.window_ids.len().to_string();
+                let badge_col = parse_hex_color(&self.config.badge_color)
+                    .unwrap_or([0.94, 0.27, 0.27, 1.0]);
+                let lum = 0.299 * badge_col[0] + 0.587 * badge_col[1] + 0.114 * badge_col[2];
+                let text_col = if lum > 0.62 {
+                    [0.08, 0.09, 0.12, 1.0]
+                } else {
+                    [1.0, 1.0, 1.0, 1.0]
+                };
+                let badge_h = 16.0;
+                let badge_w = if count_str.len() > 1 { 21.0 } else { 16.0 };
+                let bx = (item.draw_x + w - badge_w * 0.72).min(self.surface_width - badge_w - 2.0);
+                let by = (item.draw_y - 2.0).max(1.0);
+                renderer.draw_solid_round_rect(vp, [bx, by, badge_w, badge_h], badge_h * 0.5, badge_col);
+                renderer.draw_text(
+                    vp,
+                    &count_str,
+                    bx + badge_w * 0.5,
+                    by + badge_h * 0.5,
+                    11.0,
+                    text_col,
+                    false,
+                );
+            }
         }
 
         // Floating glass tooltip pill above/beside hovered icon
@@ -1042,7 +1154,69 @@ impl DockState {
             }
         }
 
+        // Hover multi-window switcher popover
+        if let Some(sw) = &self.window_switcher {
+            let mut sw_colors = colors;
+            sw_colors.bg = colors.menu_bg;
+            sw_colors.bg_top = colors.menu_bg;
+            renderer.draw_glass_pill(
+                vp,
+                [sw.x - 10.0, sw.y - 10.0, sw.width + 20.0, sw.height + 20.0],
+                12.0,
+                10.0,
+                &sw_colors,
+            );
+            for (i, entry) in sw.entries.iter().enumerate() {
+                let row_y = sw.y + 6.0 + i as f32 * 30.0;
+                if sw.hovered_row == Some(i) {
+                    renderer.draw_solid_round_rect(
+                        vp,
+                        [sw.x + 6.0, row_y, sw.width - 12.0, 28.0],
+                        7.0,
+                        colors.menu_hover,
+                    );
+                }
+                if entry.is_focused {
+                    renderer.draw_solid_round_rect(
+                        vp,
+                        [sw.x + 12.0, row_y + 11.0, 5.0, 5.0],
+                        2.5,
+                        colors.dot_active,
+                    );
+                }
+                renderer.draw_text(
+                    vp,
+                    &entry.title,
+                    sw.x + 22.0,
+                    row_y + 14.0,
+                    12.5,
+                    colors.tooltip_text,
+                    true,
+                );
+                let close_x = sw.x + sw.width - 26.0;
+                let close_y = row_y + 4.0;
+                if sw.hovered_close == Some(i) {
+                    renderer.draw_solid_round_rect(
+                        vp,
+                        [close_x, close_y, 20.0, 20.0],
+                        5.0,
+                        [0.90, 0.25, 0.25, 0.85],
+                    );
+                }
+                renderer.draw_text(
+                    vp,
+                    "x",
+                    close_x + 10.0,
+                    close_y + 10.0,
+                    12.0,
+                    colors.tooltip_text,
+                    false,
+                );
+            }
+        }
+
         // Right-click context menu
+
         if let Some(menu) = &self.context_menu {
             let mut menu_colors = colors;
             menu_colors.bg = colors.menu_bg;
@@ -1075,5 +1249,115 @@ impl DockState {
                 );
             }
         }
+    }
+
+    fn update_window_switcher(&mut self) {
+        if self.context_menu.is_some() || self.config.theme.is_compositor_glass() {
+            self.window_switcher = None;
+            return;
+        }
+
+        // Keep switcher open if pointer is currently inside it
+        if let Some(sw) = &mut self.window_switcher {
+            if self.pointer_inside
+                && self.pointer_x >= sw.x
+                && self.pointer_x <= sw.x + sw.width
+                && self.pointer_y >= sw.y
+                && self.pointer_y <= sw.y + sw.height
+            {
+                let rel_y = self.pointer_y - sw.y - 6.0;
+                let idx = (rel_y / 30.0).floor() as isize;
+                if idx >= 0 && (idx as usize) < sw.entries.len() {
+                    let row = idx as usize;
+                    sw.hovered_row = Some(row);
+                    let close_x = sw.x + sw.width - 28.0;
+                    sw.hovered_close = if self.pointer_x >= close_x {
+                        Some(row)
+                    } else {
+                        None
+                    };
+                } else {
+                    sw.hovered_row = None;
+                    sw.hovered_close = None;
+                }
+                return;
+            }
+        }
+
+        let Some(idx) = self.hovered_index else {
+            self.window_switcher = None;
+            return;
+        };
+        let item = &self.items[idx];
+        if item.window_ids.len() < 2 {
+            self.window_switcher = None;
+            return;
+        }
+
+        let entries: Vec<SwitcherEntry> = item
+            .window_ids
+            .iter()
+            .filter_map(|&wid| {
+                let w = self.windows.iter().find(|w| w.id == wid)?;
+                let title = w
+                    .title
+                    .as_deref()
+                    .filter(|t| !t.trim().is_empty())
+                    .unwrap_or(&item.display_name);
+                Some(SwitcherEntry {
+                    window_id: wid,
+                    title: truncate_label(title, 24),
+                    is_focused: w.is_focused,
+                })
+            })
+            .collect();
+
+        if entries.len() < 2 {
+            self.window_switcher = None;
+            return;
+        }
+
+        let width = 232.0;
+        let height = entries.len() as f32 * 30.0 + 12.0;
+        let icon_s = self.config.icon_size * item.scale;
+        let (x, y) = match self.config.position {
+            DockPosition::Bottom => (
+                (item.center_axis - width * 0.5).clamp(8.0, self.surface_width - width - 8.0),
+                (item.draw_y - height - 8.0).max(6.0),
+            ),
+            DockPosition::Top => (
+                (item.center_axis - width * 0.5).clamp(8.0, self.surface_width - width - 8.0),
+                (item.draw_y + icon_s + 8.0).min(self.surface_height - height - 6.0),
+            ),
+            DockPosition::Left => (
+                (item.draw_x + icon_s + 8.0).min(self.surface_width - width - 6.0),
+                (item.center_axis - height * 0.5).clamp(8.0, self.surface_height - height - 8.0),
+            ),
+            DockPosition::Right => (
+                (item.draw_x - width - 8.0).max(6.0),
+                (item.center_axis - height * 0.5).clamp(8.0, self.surface_height - height - 8.0),
+            ),
+        };
+
+        self.window_switcher = Some(WindowSwitcher {
+            app_id: item.app_id.clone(),
+            x,
+            y,
+            width,
+            height,
+            entries,
+            hovered_row: None,
+            hovered_close: None,
+        });
+    }
+}
+
+fn truncate_label(s: &str, max_chars: usize) -> String {
+    let mut chars = s.chars();
+    let collected: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{collected}...")
+    } else {
+        collected
     }
 }

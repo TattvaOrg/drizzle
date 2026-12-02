@@ -1,5 +1,7 @@
 use crate::cli;
-use crate::config::{Config, DockPosition, ThemePreset, VisibilityMode};
+use crate::config::{
+    parse_hex_color, Config, DockPosition, ThemePreset, VisibilityMode, WindowGroupingMode,
+};
 use crate::ipc::{self, IpcCommand};
 use adw::prelude::*;
 use gtk4::gdk;
@@ -356,8 +358,107 @@ fn build_ui(app: &adw::Application) {
         vis_group.add(&row);
     }
 
+    let grouping_group = adw::PreferencesGroup::builder()
+        .title("Multi-Window Behavior")
+        .description("How multiple open windows of the same app are shown in the dock.")
+        .build();
+
+    let grouping_modes = [
+        (
+            WindowGroupingMode::Badge,
+            "Badge Count",
+            "Group into one icon with a top-right count badge and hover window switcher",
+        ),
+        (
+            WindowGroupingMode::Separate,
+            "Separate Icons",
+            "Show a separate dock icon for each open window",
+        ),
+    ];
+    let mut first_grp_radio: Option<gtk4::CheckButton> = None;
+    for (gmode, title, subtitle) in grouping_modes {
+        let row = adw::ActionRow::builder()
+            .title(title)
+            .subtitle(subtitle)
+            .activatable(true)
+            .build();
+        let radio = gtk4::CheckButton::new();
+        if let Some(ref head) = first_grp_radio {
+            radio.set_group(Some(head));
+        } else {
+            first_grp_radio = Some(radio.clone());
+        }
+        radio.set_active(cfg.borrow().window_grouping == gmode);
+        radio.set_valign(gtk4::Align::Center);
+        row.add_suffix(&radio);
+        row.set_activatable_widget(Some(&radio));
+
+        let cfg_c = cfg.clone();
+        let toast_c = toast_overlay.clone();
+        radio.connect_toggled(move |btn| {
+            if !btn.is_active() {
+                return;
+            }
+            let mut c = cfg_c.borrow_mut();
+            c.window_grouping = gmode;
+            let _ = c.save();
+            drop(c);
+            send_ipc_or_toast(
+                &toast_c,
+                &IpcCommand::SetGrouping { mode: gmode },
+                "Saved grouping mode",
+            );
+        });
+        grouping_group.add(&row);
+    }
+
+    let badge_color_row = adw::ActionRow::builder()
+        .title("Badge Dot Color")
+        .subtitle("Color of the top-right window count badge")
+        .build();
+    let initial_rgba = parse_hex_color(&cfg.borrow().badge_color).unwrap_or([0.94, 0.27, 0.27, 1.0]);
+    #[allow(deprecated)]
+    let color_btn = gtk4::ColorButton::with_rgba(&gdk::RGBA::new(
+        initial_rgba[0],
+        initial_rgba[1],
+        initial_rgba[2],
+        1.0,
+    ));
+    color_btn.set_title("Select Badge Color");
+    color_btn.set_use_alpha(false);
+    color_btn.set_valign(gtk4::Align::Center);
+    badge_color_row.add_suffix(&color_btn);
+    {
+        let cfg_c = cfg.clone();
+        let toast_c = toast_overlay.clone();
+        #[allow(deprecated)]
+        color_btn.connect_rgba_notify(move |btn| {
+            let rgba = btn.rgba();
+            let hex = format!(
+                "#{:02x}{:02x}{:02x}",
+                (rgba.red().clamp(0.0, 1.0) * 255.0).round() as u8,
+                (rgba.green().clamp(0.0, 1.0) * 255.0).round() as u8,
+                (rgba.blue().clamp(0.0, 1.0) * 255.0).round() as u8
+            );
+            let mut c = cfg_c.borrow_mut();
+            if c.badge_color.eq_ignore_ascii_case(&hex) {
+                return;
+            }
+            c.badge_color = hex.clone();
+            let _ = c.save();
+            drop(c);
+            send_ipc_or_toast(
+                &toast_c,
+                &IpcCommand::SetBadgeColor { color: hex },
+                "Saved badge color",
+            );
+        });
+    }
+    grouping_group.add(&badge_color_row);
+
     layout_page.add(&pos_group);
     layout_page.add(&vis_group);
+    layout_page.add(&grouping_group);
 
     // ------------------------------------------------------------------
     // Pane 3: Motion & Icons

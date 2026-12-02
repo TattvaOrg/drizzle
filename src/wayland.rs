@@ -346,6 +346,27 @@ impl App {
                     config: None,
                 }
             }
+            IpcCommand::SetGrouping { mode } => {
+                self.dock.config.window_grouping = mode;
+                let _ = self.dock.config.save();
+                self.dock.rebuild_items();
+                self.need_redraw = true;
+                IpcResponse {
+                    ok: true,
+                    message: format!("window grouping set to {}", mode.as_str()),
+                    config: None,
+                }
+            }
+            IpcCommand::SetBadgeColor { color } => {
+                self.dock.config.badge_color = color.clone();
+                let _ = self.dock.config.save();
+                self.need_redraw = true;
+                IpcResponse {
+                    ok: true,
+                    message: format!("badge color set to {color}"),
+                    config: None,
+                }
+            }
             IpcCommand::SetIconSize { size } => {
                 self.dock.config.icon_size = size.clamp(28.0, 96.0);
                 let _ = self.dock.config.save();

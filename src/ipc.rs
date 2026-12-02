@@ -1,4 +1,4 @@
-use crate::config::{Config, DockPosition, ThemePreset, VisibilityMode};
+use crate::config::{Config, DockPosition, ThemePreset, VisibilityMode, WindowGroupingMode};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
@@ -14,6 +14,8 @@ pub enum IpcCommand {
     SetTransparent { border: bool },
     SetPosition { position: DockPosition },
     SetVisibility { mode: VisibilityMode },
+    SetGrouping { mode: WindowGroupingMode },
+    SetBadgeColor { color: String },
     SetIconSize { size: f32 },
     SetMagnification { enabled: bool, scale: Option<f32> },
     SetBounce { enabled: bool },
