@@ -147,9 +147,43 @@ impl VisibilityMode {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum BarFilter {
+    All,
+    PinnedOnly,
+    OpenOnly,
+    WorkspaceFocused,
+}
+
+impl BarFilter {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            BarFilter::All => "all",
+            BarFilter::PinnedOnly => "pinned-only",
+            BarFilter::OpenOnly => "open-only",
+            BarFilter::WorkspaceFocused => "workspace-focused",
+        }
+    }
+
+    pub fn from_name(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "all" => Some(BarFilter::All),
+            "pinned" | "pinned-only" => Some(BarFilter::PinnedOnly),
+            "open" | "open-only" | "temp" | "temp-only" => Some(BarFilter::OpenOnly),
+            "workspace" | "workspace-focused" | "active" => Some(BarFilter::WorkspaceFocused),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Config {
+pub struct BarConfig {
+    pub id: String,
+    pub name: String,
+    pub enabled: bool,
+    pub filter: BarFilter,
     pub theme: ThemePreset,
     pub position: DockPosition,
     pub visibility: VisibilityMode,
@@ -167,9 +201,13 @@ pub struct Config {
     pub pinned_apps: Vec<String>,
 }
 
-impl Default for Config {
+impl Default for BarConfig {
     fn default() -> Self {
         Self {
+            id: "bar-1".to_string(),
+            name: "Main Bar".to_string(),
+            enabled: true,
+            filter: BarFilter::All,
             theme: ThemePreset::Liquid,
             position: DockPosition::Bottom,
             visibility: VisibilityMode::AlwaysShow,
@@ -189,7 +227,112 @@ impl Default for Config {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    pub theme: ThemePreset,
+    pub position: DockPosition,
+    pub visibility: VisibilityMode,
+    pub window_grouping: WindowGroupingMode,
+    pub badge_color: String,
+    pub transparent_border: bool,
+    pub bar_filter: BarFilter,
+    pub icon_size: f32,
+    pub magnification_enabled: bool,
+    pub magnification_scale: f32,
+    pub magnification_radius: f32,
+    pub bounce_enabled: bool,
+    pub animation_speed: f32,
+    pub bottom_margin: f32,
+    pub icon_spacing: f32,
+    pub pinned_apps: Vec<String>,
+    pub bars: Vec<BarConfig>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            theme: ThemePreset::Liquid,
+            position: DockPosition::Bottom,
+            visibility: VisibilityMode::AlwaysShow,
+            window_grouping: WindowGroupingMode::Badge,
+            badge_color: "#ef4444".to_string(),
+            transparent_border: false,
+            bar_filter: BarFilter::All,
+            icon_size: 48.0,
+            magnification_enabled: true,
+            magnification_scale: 1.55,
+            magnification_radius: 88.0,
+            bounce_enabled: true,
+            animation_speed: 1.0,
+            bottom_margin: 10.0,
+            icon_spacing: 10.0,
+            pinned_apps: Vec::new(),
+            bars: Vec::new(),
+        }
+    }
+}
+
 impl Config {
+    pub fn primary_as_bar(&self) -> BarConfig {
+        BarConfig {
+            id: "bar-1".to_string(),
+            name: "Bar 1".to_string(),
+            enabled: true,
+            filter: self.bar_filter,
+            theme: self.theme,
+            position: self.position,
+            visibility: self.visibility,
+            window_grouping: self.window_grouping,
+            badge_color: self.badge_color.clone(),
+            transparent_border: self.transparent_border,
+            icon_size: self.icon_size,
+            magnification_enabled: self.magnification_enabled,
+            magnification_scale: self.magnification_scale,
+            magnification_radius: self.magnification_radius,
+            bounce_enabled: self.bounce_enabled,
+            animation_speed: self.animation_speed,
+            bottom_margin: self.bottom_margin,
+            icon_spacing: self.icon_spacing,
+            pinned_apps: self.pinned_apps.clone(),
+        }
+    }
+
+    pub fn effective_bars(&self) -> Vec<Config> {
+        if self.bars.is_empty() {
+            return vec![self.clone()];
+        }
+        let mut out = Vec::new();
+        for bar in &self.bars {
+            if !bar.enabled {
+                continue;
+            }
+            out.push(Config {
+                theme: bar.theme,
+                position: bar.position,
+                visibility: bar.visibility,
+                window_grouping: bar.window_grouping,
+                badge_color: bar.badge_color.clone(),
+                transparent_border: bar.transparent_border,
+                bar_filter: bar.filter,
+                icon_size: bar.icon_size,
+                magnification_enabled: bar.magnification_enabled,
+                magnification_scale: bar.magnification_scale,
+                magnification_radius: bar.magnification_radius,
+                bounce_enabled: bar.bounce_enabled,
+                animation_speed: bar.animation_speed,
+                bottom_margin: bar.bottom_margin,
+                icon_spacing: bar.icon_spacing,
+                pinned_apps: bar.pinned_apps.clone(),
+                bars: Vec::new(),
+            });
+        }
+        if out.is_empty() {
+            out.push(self.clone());
+        }
+        out
+    }
+
     pub fn config_dir() -> PathBuf {
         dirs::config_dir()
             .unwrap_or_else(|| PathBuf::from("."))

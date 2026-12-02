@@ -1,6 +1,7 @@
 use crate::cli;
 use crate::config::{
-    parse_hex_color, Config, DockPosition, ThemePreset, VisibilityMode, WindowGroupingMode,
+    parse_hex_color, BarConfig, BarFilter, Config, DockPosition, ThemePreset, VisibilityMode,
+    WindowGroupingMode,
 };
 use crate::ipc::{self, IpcCommand};
 use adw::prelude::*;
@@ -456,6 +457,253 @@ fn build_ui(app: &adw::Application) {
     }
     grouping_group.add(&badge_color_row);
 
+    let bars_group = adw::PreferencesGroup::builder()
+        .title("Dock Bars")
+        .description("Run multiple independent bars (for example: Bar 1 for pinned apps and Bar 2 for open apps).")
+        .build();
+    let add_bar_btn = gtk4::Button::with_label("Add Bar");
+    add_bar_btn.add_css_class("flat");
+    add_bar_btn.set_valign(gtk4::Align::Center);
+    bars_group.set_header_suffix(Some(&add_bar_btn));
+
+    let bar_rows: Rc<RefCell<Vec<adw::ExpanderRow>>> = Rc::new(RefCell::new(Vec::new()));
+    let rebuild_bars: Rc<dyn Fn()> = {
+        let cfg_c = cfg.clone();
+        let bg = bars_group.clone();
+        let rows_c = bar_rows.clone();
+        let toast_c = toast_overlay.clone();
+
+        Rc::new(move || {
+            for old in rows_c.borrow_mut().drain(..) {
+                bg.remove(&old);
+            }
+            let list = {
+                let c = cfg_c.borrow();
+                if c.bars.is_empty() {
+                    vec![c.primary_as_bar()]
+                } else {
+                    c.bars.clone()
+                }
+            };
+            let count = list.len();
+            for (idx, bar) in list.into_iter().enumerate() {
+                let exp = adw::ExpanderRow::builder()
+                    .title(&bar.name)
+                    .subtitle(format!(
+                        "{} | {} | {}",
+                        bar.position.as_str(),
+                        bar.filter.as_str(),
+                        bar.theme.as_str()
+                    ))
+                    .build();
+
+                let filter_labels = [
+                    "All Apps",
+                    "Pinned Only",
+                    "Open Apps Only",
+                    "Active Workspace",
+                ];
+                let filter_values = [
+                    BarFilter::All,
+                    BarFilter::PinnedOnly,
+                    BarFilter::OpenOnly,
+                    BarFilter::WorkspaceFocused,
+                ];
+                let filter_model = gtk4::StringList::new(&filter_labels);
+                let filter_row = adw::ComboRow::builder()
+                    .title("Content Filter")
+                    .model(&filter_model)
+                    .build();
+                let f_sel = filter_values
+                    .iter()
+                    .position(|f| *f == bar.filter)
+                    .unwrap_or(0) as u32;
+                filter_row.set_selected(f_sel);
+
+                let pos_labels = ["Bottom", "Top", "Left", "Right"];
+                let pos_values = [
+                    DockPosition::Bottom,
+                    DockPosition::Top,
+                    DockPosition::Left,
+                    DockPosition::Right,
+                ];
+                let pos_model = gtk4::StringList::new(&pos_labels);
+                let pos_row = adw::ComboRow::builder()
+                    .title("Position")
+                    .model(&pos_model)
+                    .build();
+                let p_sel = pos_values
+                    .iter()
+                    .position(|p| *p == bar.position)
+                    .unwrap_or(0) as u32;
+                pos_row.set_selected(p_sel);
+
+                let th_labels = [
+                    "Liquid",
+                    "Liquid Light",
+                    "Liquid Dark",
+                    "Blur",
+                    "Transparent",
+                    "Total Dark",
+                    "Total Light",
+                ];
+                let th_values = [
+                    ThemePreset::Liquid,
+                    ThemePreset::LiquidLight,
+                    ThemePreset::LiquidDark,
+                    ThemePreset::Blur,
+                    ThemePreset::Transparent,
+                    ThemePreset::TotalDark,
+                    ThemePreset::TotalLight,
+                ];
+                let th_model = gtk4::StringList::new(&th_labels);
+                let th_row = adw::ComboRow::builder()
+                    .title("Theme")
+                    .model(&th_model)
+                    .build();
+                let t_sel = th_values
+                    .iter()
+                    .position(|t| *t == bar.theme)
+                    .unwrap_or(0) as u32;
+                th_row.set_selected(t_sel);
+
+                {
+                    let cfg_cc = cfg_c.clone();
+                    let toast_cc = toast_c.clone();
+                    filter_row.connect_selected_notify(move |r| {
+                        let sel = r.selected() as usize;
+                        if let Some(&f) = filter_values.get(sel) {
+                            let mut c = cfg_cc.borrow_mut();
+                            if c.bars.is_empty() {
+                                let primary = c.primary_as_bar();
+                                c.bars.push(primary);
+                            }
+                            if let Some(b) = c.bars.get_mut(idx) {
+                                b.filter = f;
+                            }
+                            if idx == 0 {
+                                c.bar_filter = f;
+                            }
+                            let _ = c.save();
+                            drop(c);
+                            send_ipc_or_toast(&toast_cc, &IpcCommand::Reload, "Saved bar filter");
+                        }
+                    });
+                }
+                {
+                    let cfg_cc = cfg_c.clone();
+                    let toast_cc = toast_c.clone();
+                    pos_row.connect_selected_notify(move |r| {
+                        let sel = r.selected() as usize;
+                        if let Some(&p) = pos_values.get(sel) {
+                            let mut c = cfg_cc.borrow_mut();
+                            if c.bars.is_empty() {
+                                let primary = c.primary_as_bar();
+                                c.bars.push(primary);
+                            }
+                            if let Some(b) = c.bars.get_mut(idx) {
+                                b.position = p;
+                            }
+                            if idx == 0 {
+                                c.position = p;
+                            }
+                            let _ = c.save();
+                            drop(c);
+                            send_ipc_or_toast(&toast_cc, &IpcCommand::Reload, "Saved bar position");
+                        }
+                    });
+                }
+                {
+                    let cfg_cc = cfg_c.clone();
+                    let toast_cc = toast_c.clone();
+                    th_row.connect_selected_notify(move |r| {
+                        let sel = r.selected() as usize;
+                        if let Some(&t) = th_values.get(sel) {
+                            let mut c = cfg_cc.borrow_mut();
+                            if c.bars.is_empty() {
+                                let primary = c.primary_as_bar();
+                                c.bars.push(primary);
+                            }
+                            if let Some(b) = c.bars.get_mut(idx) {
+                                b.theme = t;
+                            }
+                            if idx == 0 {
+                                c.theme = t;
+                            }
+                            let _ = c.save();
+                            drop(c);
+                            send_ipc_or_toast(&toast_cc, &IpcCommand::Reload, "Saved bar theme");
+                        }
+                    });
+                }
+
+                exp.add_row(&filter_row);
+                exp.add_row(&pos_row);
+                exp.add_row(&th_row);
+
+                if count > 1 {
+                    let rm_btn = gtk4::Button::new();
+                    rm_btn.set_child(Some(&svg_image(SVG_REMOVE, 14, 14, Some(adaptive_tint()))));
+                    rm_btn.add_css_class("flat");
+                    rm_btn.set_valign(gtk4::Align::Center);
+                    rm_btn.set_tooltip_text(Some("Remove Bar"));
+                    exp.add_suffix(&rm_btn);
+
+                    let cfg_cc = cfg_c.clone();
+                    let toast_cc = toast_c.clone();
+                    let bg_c = bg.clone();
+                    let exp_c = exp.clone();
+                    rm_btn.connect_clicked(move |_| {
+                        let mut c = cfg_cc.borrow_mut();
+                        if idx < c.bars.len() {
+                            c.bars.remove(idx);
+                            let _ = c.save();
+                        }
+                        drop(c);
+                        bg_c.remove(&exp_c);
+                        send_ipc_or_toast(&toast_cc, &IpcCommand::Reload, "Removed bar");
+                    });
+                }
+
+                bg.add(&exp);
+                rows_c.borrow_mut().push(exp);
+            }
+        })
+    };
+    rebuild_bars();
+
+    {
+        let cfg_c = cfg.clone();
+        let toast_c = toast_overlay.clone();
+        let rebuild_c = rebuild_bars.clone();
+        add_bar_btn.connect_clicked(move |_| {
+            let mut c = cfg_c.borrow_mut();
+            if c.bars.is_empty() {
+                let primary = c.primary_as_bar();
+                c.bars.push(primary);
+            }
+            let next_num = c.bars.len() + 1;
+            let next_pos = match next_num % 4 {
+                2 => DockPosition::Left,
+                3 => DockPosition::Top,
+                0 => DockPosition::Right,
+                _ => DockPosition::Bottom,
+            };
+            let mut new_bar = BarConfig::default();
+            new_bar.id = format!("bar-{next_num}");
+            new_bar.name = format!("Bar {next_num}");
+            new_bar.filter = BarFilter::OpenOnly;
+            new_bar.position = next_pos;
+            new_bar.theme = ThemePreset::LiquidDark;
+            c.bars.push(new_bar);
+            let _ = c.save();
+            drop(c);
+            rebuild_c();
+            send_ipc_or_toast(&toast_c, &IpcCommand::Reload, "Added new dock bar");
+        });
+    }
+
+    layout_page.add(&bars_group);
     layout_page.add(&pos_group);
     layout_page.add(&vis_group);
     layout_page.add(&grouping_group);
