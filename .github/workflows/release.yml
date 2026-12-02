@@ -40,7 +40,9 @@ jobs:
             pkg-config \
             libwayland-dev \
             libegl1-mesa-dev \
-            libgl1-mesa-dev
+            libgl1-mesa-dev \
+            libgtk-4-dev \
+            libadwaita-1-dev
 
       - name: Build release binary
         run: cargo build --release --locked

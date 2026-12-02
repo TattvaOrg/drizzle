@@ -1,4 +1,5 @@
 use crate::config::{Config, DockPosition, ThemePreset, VisibilityMode};
+use crate::gui;
 use crate::ipc::{self, IpcCommand};
 use crate::wayland;
 use clap::{Args, Parser, Subcommand};
@@ -19,6 +20,10 @@ pub struct Cli {
 
 #[derive(Subcommand, Debug)]
 pub enum Commands {
+    /// Open the Drizzle Settings GUI window
+    #[command(visible_alias = "settings")]
+    Gui,
+
     /// Run the Wayland dock daemon in the foreground
     Daemon,
 
@@ -154,6 +159,8 @@ pub fn run() -> Result<(), String> {
     };
 
     match cmd {
+        Commands::Gui => gui::run_gui(),
+
         Commands::Daemon => wayland::run_daemon(),
 
         Commands::Liquid { variant } => {
@@ -362,7 +369,11 @@ fn disable_marker_path() -> PathBuf {
     Config::config_dir().join(".autostart_disabled")
 }
 
-fn start_service(enable_reboot: bool) -> Result<(), String> {
+pub fn is_autostart_disabled() -> bool {
+    disable_marker_path().exists()
+}
+
+pub fn start_service_cmd(enable_reboot: bool) -> Result<String, String> {
     let marker = disable_marker_path();
     if marker.exists() && !enable_reboot {
         return Err(
@@ -381,8 +392,7 @@ fn start_service(enable_reboot: bool) -> Result<(), String> {
                 .args(["--user", "enable", "--now", "drizzle.service"])
                 .status();
             if matches!(status, Ok(s) if s.success()) {
-                println!("drizzle enabled on reboot and started");
-                return Ok(());
+                return Ok("drizzle enabled on reboot and started".to_string());
             }
             return Err("failed to start drizzle.service (check 'journalctl --user -u drizzle.service -n 20')".to_string());
         }
@@ -396,15 +406,13 @@ fn start_service(enable_reboot: bool) -> Result<(), String> {
             .args(["--user", "start", "drizzle.service"])
             .status();
         if matches!(status, Ok(s) if s.success()) {
-            println!("drizzle started");
-            return Ok(());
+            return Ok("drizzle started".to_string());
         }
         return Err("failed to start drizzle.service (check 'journalctl --user -u drizzle.service -n 20')".to_string());
     }
 
     if ipc::send_command(&IpcCommand::Status).is_ok() {
-        println!("drizzle is already running");
-        return Ok(());
+        return Ok("drizzle is already running".to_string());
     }
 
     let exe = std::env::current_exe().map_err(|e| format!("failed to locate executable: {e}"))?;
@@ -415,11 +423,16 @@ fn start_service(enable_reboot: bool) -> Result<(), String> {
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| format!("failed to launch drizzle daemon: {e}"))?;
-    println!("drizzle daemon started");
+    Ok("drizzle daemon started".to_string())
+}
+
+fn start_service(enable_reboot: bool) -> Result<(), String> {
+    let msg = start_service_cmd(enable_reboot)?;
+    println!("{msg}");
     Ok(())
 }
 
-fn stop_service(disable_reboot: bool) -> Result<(), String> {
+pub fn stop_service_cmd(disable_reboot: bool) -> Result<String, String> {
     if disable_reboot {
         let dir = Config::config_dir();
         let _ = fs::create_dir_all(&dir);
@@ -437,14 +450,19 @@ fn stop_service(disable_reboot: bool) -> Result<(), String> {
 
     let _ = ipc::send_command(&IpcCommand::Quit);
     if disable_reboot {
-        println!("drizzle stopped and disabled on reboot (use 'drizzle start -r' to re-enable)");
+        Ok("drizzle stopped and disabled on reboot (use 'drizzle start -r' to re-enable)".to_string())
     } else {
-        println!("drizzle stopped");
+        Ok("drizzle stopped".to_string())
     }
+}
+
+fn stop_service(disable_reboot: bool) -> Result<(), String> {
+    let msg = stop_service_cmd(disable_reboot)?;
+    println!("{msg}");
     Ok(())
 }
 
-fn restart_service() -> Result<(), String> {
+pub fn restart_service_cmd() -> Result<String, String> {
     if disable_marker_path().exists() {
         return Err(
             "drizzle autostart was disabled with 'drizzle stop -r'. Run 'drizzle start -r' to re-enable and start it."
@@ -459,14 +477,19 @@ fn restart_service() -> Result<(), String> {
             .args(["--user", "restart", "drizzle.service"])
             .status();
         if matches!(status, Ok(s) if s.success()) {
-            println!("drizzle restarted");
-            return Ok(());
+            return Ok("drizzle restarted".to_string());
         }
         return Err("failed to restart drizzle.service (check 'journalctl --user -u drizzle.service -n 20')".to_string());
     }
     let _ = ipc::send_command(&IpcCommand::Quit);
     std::thread::sleep(std::time::Duration::from_millis(250));
-    start_service(false)
+    start_service_cmd(false)
+}
+
+fn restart_service() -> Result<(), String> {
+    let msg = restart_service_cmd()?;
+    println!("{msg}");
+    Ok(())
 }
 
 fn show_status() -> Result<(), String> {

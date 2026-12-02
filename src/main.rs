@@ -3,6 +3,7 @@ mod cli;
 mod config;
 mod desktop;
 mod dock;
+mod gui;
 mod icons;
 mod ipc;
 mod niri;

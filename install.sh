@@ -134,8 +134,42 @@ EOF
     fi
 }
 
+install_desktop_entry() {
+    local app_dir="${HOME}/.local/share/applications"
+    local icon_dir="${HOME}/.local/share/icons/hicolor/scalable/apps"
+    mkdir -p "${app_dir}" "${icon_dir}"
+
+    cat << 'EOF' > "${icon_dir}/drizzle.svg"
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#3b82f6"/>
+      <stop offset="100%" stop-color="#6366f1"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="56" height="56" rx="14" fill="url(#bg)"/>
+  <rect x="10" y="34" width="44" height="16" rx="8" fill="#ffffff" fill-opacity="0.28" stroke="#ffffff" stroke-opacity="0.75" stroke-width="1.5"/>
+  <circle cx="22" cy="42" r="4" fill="#ffffff"/>
+  <circle cx="32" cy="42" r="4" fill="#ffffff"/>
+  <circle cx="42" cy="42" r="4" fill="#ffffff"/>
+</svg>
+EOF
+
+    cat << EOF > "${app_dir}/drizzle-settings.desktop"
+[Desktop Entry]
+Type=Application
+Name=Drizzle Settings
+Comment=Configure the Drizzle Wayland Dock
+Exec=${BIN_DIR}/drizzle gui
+Icon=drizzle
+Terminal=false
+Categories=Settings;DesktopSettings;
+EOF
+}
+
 install_service_and_start() {
     configure_lniri
+    install_desktop_entry
     if command -v systemctl >/dev/null 2>&1; then
         systemctl --user daemon-reload || true
         systemctl --user enable --now drizzle.service || true
