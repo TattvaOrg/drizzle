@@ -1,5 +1,6 @@
 use crate::config::{
-    parse_hex_color, Config, DockPosition, ThemePreset, VisibilityMode, WindowGroupingMode,
+    parse_hex_color, BarFilter, Config, DockPosition, ThemePreset, VisibilityMode,
+    WindowGroupingMode,
 };
 use crate::gui;
 use crate::ipc::{self, IpcCommand};
@@ -80,6 +81,12 @@ pub enum Commands {
     BadgeColor {
         #[arg(value_name = "HEX")]
         color: String,
+    },
+
+    /// Set primary bar content filter ('all', 'pinned-only', 'open-only', 'workspace-focused')
+    Filter {
+        #[arg(value_name = "FILTER")]
+        mode: String,
     },
 
     /// Set base icon size in pixels (28 - 96)
@@ -268,6 +275,21 @@ pub fn run() -> Result<(), String> {
                 },
                 &format!("badge color set to {normalized}"),
             )
+        }
+
+        Commands::Filter { mode } => {
+            let f = BarFilter::from_name(&mode).ok_or_else(|| {
+                format!(
+                    "unknown filter '{mode}': expected all, pinned-only, open-only, or workspace-focused"
+                )
+            })?;
+            let mut cfg = Config::load();
+            cfg.bar_filter = f;
+            if let Some(b1) = cfg.bars.first_mut() {
+                b1.filter = f;
+            }
+            cfg.save()?;
+            send_or_note(IpcCommand::Reload, &format!("bar filter set to {}", f.as_str()))
         }
 
         Commands::Size { px } => {

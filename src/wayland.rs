@@ -18,13 +18,13 @@ use smithay_client_toolkit::reexports::calloop_wayland_source::WaylandSource;
 use smithay_client_toolkit::registry::{ProvidesRegistryState, RegistryState};
 use smithay_client_toolkit::registry_handlers;
 use smithay_client_toolkit::seat::pointer::{PointerEvent, PointerEventKind, PointerHandler};
+use smithay_client_toolkit::shm::slot::{Buffer as ShmBuffer, SlotPool};
 use smithay_client_toolkit::seat::{Capability, SeatHandler, SeatState};
 use smithay_client_toolkit::shell::wlr_layer::{
     Anchor, KeyboardInteractivity, Layer, LayerShell, LayerShellHandler, LayerSurface,
     LayerSurfaceConfigure,
 };
 use smithay_client_toolkit::shell::WaylandSurface;
-use smithay_client_toolkit::shm::slot::{Buffer as ShmBuffer, SlotPool};
 use smithay_client_toolkit::shm::{Shm, ShmHandler};
 use std::os::unix::net::UnixStream;
 use std::sync::mpsc;
@@ -38,8 +38,6 @@ use wayland_protocols_wlr::screencopy::v1::client::{
     zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1,
 };
 
-const SURFACE_WIDTH: u32 = 1280;
-const SURFACE_HEIGHT: u32 = 210;
 const BTN_LEFT: u32 = 0x110;
 const BTN_RIGHT: u32 = 0x111;
 
@@ -97,7 +95,7 @@ impl EglContext {
             .create_context(display, config, None, &ctx_attribs)
             .map_err(|e| format!("eglCreateContext failed: {e}"))?;
 
-        let wl_egl = WlEglSurface::new(wl_surface.id(), width, height)
+        let wl_egl = WlEglSurface::new(wl_surface.id(), width.max(1), height.max(1))
             .map_err(|e| format!("WlEglSurface::new failed: {e}"))?;
         let surface = unsafe {
             egl.create_window_surface(display, config, wl_egl.ptr() as egl::NativeWindowType, None)
@@ -117,8 +115,17 @@ impl EglContext {
         })
     }
 
+    fn make_current(&self) {
+        let _ = self.egl.make_current(
+            self.display,
+            Some(self.surface),
+            Some(self.surface),
+            Some(self.context),
+        );
+    }
+
     fn resize(&self, width: i32, height: i32) {
-        self.wl_egl.resize(width, height, 0, 0);
+        self.wl_egl.resize(width.max(1), height.max(1), 0, 0);
     }
 
     fn swap_buffers(&self) {
@@ -141,6 +148,24 @@ fn layer_namespace(theme: ThemePreset) -> &'static str {
     }
 }
 
+fn anchor_for_pos(pos: DockPosition) -> Anchor {
+    match pos {
+        DockPosition::Bottom => Anchor::BOTTOM,
+        DockPosition::Top => Anchor::TOP,
+        DockPosition::Left => Anchor::LEFT,
+        DockPosition::Right => Anchor::RIGHT,
+    }
+}
+
+fn apply_margin(layer: &LayerSurface, pos: DockPosition, margin: i32) {
+    match pos {
+        DockPosition::Bottom => layer.set_margin(0, 0, margin, 0),
+        DockPosition::Top => layer.set_margin(margin, 0, 0, 0),
+        DockPosition::Left => layer.set_margin(0, 0, 0, margin),
+        DockPosition::Right => layer.set_margin(0, margin, 0, 0),
+    }
+}
+
 struct BackdropCapture {
     pool: SlotPool,
     buffer: Option<ShmBuffer>,
@@ -151,40 +176,85 @@ struct BackdropCapture {
     rgba_scratch: Vec<u8>,
 }
 
-struct App {
-    conn: Connection,
-    registry_state: RegistryState,
-    seat_state: SeatState,
-    output_state: OutputState,
-    compositor_state: CompositorState,
-    layer_shell: LayerShell,
-    shm: Shm,
-    screencopy: Option<ZwlrScreencopyManagerV1>,
+struct BarInstance {
+    layer: LayerSurface,
+    current_namespace: &'static str,
+    current_position: DockPosition,
+    egl: Option<EglContext>,
+    renderer: Option<Renderer>,
+    dock: DockState,
+    configured: bool,
+    frame_pending: bool,
+    need_redraw: bool,
+    last_input_rect: (i32, i32, i32, i32),
+    last_layout: (DockPosition, u32, u32, i32),
     backdrop: Option<BackdropCapture>,
     pending_cap_buf: Option<(wl_shm::Format, u32, u32, u32)>,
     capture_in_flight: bool,
     last_capture: Instant,
-
-    layer: LayerSurface,
-    current_namespace: &'static str,
-    current_position: DockPosition,
-    pointer: Option<wl_pointer::WlPointer>,
-
-    egl: Option<EglContext>,
-    renderer: Option<Renderer>,
-    dock: DockState,
-
-    configured: bool,
-    frame_pending: bool,
-    need_redraw: bool,
-    should_quit: bool,
-    last_input_rect: (i32, i32, i32, i32),
-    last_layout: (DockPosition, u32, u32, i32),
-    scale_factor: i32,
 }
 
-impl App {
-    fn recreate_layer_if_needed(&mut self, qh: &QueueHandle<Self>) {
+impl BarInstance {
+    fn new(
+        compositor_state: &CompositorState,
+        layer_shell: &LayerShell,
+        qh: &QueueHandle<App>,
+        config: Config,
+        allow_default_pins: bool,
+    ) -> Self {
+        let mut dock = if allow_default_pins {
+            DockState::new(config)
+        } else {
+            DockState::new_without_default_pins(config)
+        };
+        let init_pos = dock.config.position;
+        let (init_w, init_h) = dock.desired_surface_size();
+        dock.surface_width = init_w as f32;
+        dock.surface_height = init_h as f32;
+        dock.tick();
+        let init_margin = dock.desired_edge_margin();
+        let init_ns = layer_namespace(dock.config.theme);
+
+        let surface = compositor_state.create_surface(qh);
+        let layer = layer_shell.create_layer_surface(
+            qh,
+            surface,
+            Layer::Overlay,
+            Some(init_ns),
+            None,
+        );
+        layer.set_anchor(anchor_for_pos(init_pos));
+        layer.set_size(init_w, init_h);
+        apply_margin(&layer, init_pos, init_margin);
+        layer.set_exclusive_zone(-1);
+        layer.set_keyboard_interactivity(KeyboardInteractivity::None);
+        layer.commit();
+
+        Self {
+            layer,
+            current_namespace: init_ns,
+            current_position: init_pos,
+            egl: None,
+            renderer: None,
+            dock,
+            configured: false,
+            frame_pending: false,
+            need_redraw: true,
+            last_input_rect: (0, 0, 0, 0),
+            last_layout: (init_pos, init_w, init_h, init_margin),
+            backdrop: None,
+            pending_cap_buf: None,
+            capture_in_flight: false,
+            last_capture: Instant::now() - Duration::from_secs(10),
+        }
+    }
+
+    fn recreate_layer_if_needed(
+        &mut self,
+        compositor_state: &CompositorState,
+        layer_shell: &LayerShell,
+        qh: &QueueHandle<App>,
+    ) {
         let desired_ns = layer_namespace(self.dock.config.theme);
         let pos = self.dock.config.position;
         if desired_ns == self.current_namespace && pos == self.current_position {
@@ -205,29 +275,17 @@ impl App {
         self.dock.tick();
 
         let margin = self.dock.desired_edge_margin();
-        let anchor = match pos {
-            DockPosition::Bottom => Anchor::BOTTOM,
-            DockPosition::Top => Anchor::TOP,
-            DockPosition::Left => Anchor::LEFT,
-            DockPosition::Right => Anchor::RIGHT,
-        };
-
-        let surface = self.compositor_state.create_surface(qh);
-        let layer = self.layer_shell.create_layer_surface(
+        let surface = compositor_state.create_surface(qh);
+        let layer = layer_shell.create_layer_surface(
             qh,
             surface,
             Layer::Overlay,
             Some(desired_ns),
             None,
         );
-        layer.set_anchor(anchor);
+        layer.set_anchor(anchor_for_pos(pos));
         layer.set_size(w, h);
-        match pos {
-            DockPosition::Bottom => layer.set_margin(0, 0, margin, 0),
-            DockPosition::Top => layer.set_margin(margin, 0, 0, 0),
-            DockPosition::Left => layer.set_margin(0, 0, 0, margin),
-            DockPosition::Right => layer.set_margin(0, margin, 0, 0),
-        }
+        apply_margin(&layer, pos, margin);
         layer.set_exclusive_zone(-1);
         layer.set_keyboard_interactivity(KeyboardInteractivity::None);
         layer.commit();
@@ -255,24 +313,47 @@ impl App {
                 egl.resize(w as i32, h as i32);
             }
         }
-        match pos {
-            DockPosition::Bottom => self.layer.set_margin(0, 0, margin, 0),
-            DockPosition::Top => self.layer.set_margin(margin, 0, 0, 0),
-            DockPosition::Left => self.layer.set_margin(0, 0, 0, margin),
-            DockPosition::Right => self.layer.set_margin(0, margin, 0, 0),
-        }
+        apply_margin(&self.layer, pos, margin);
         self.layer.commit();
     }
 
-    fn draw(&mut self, qh: &QueueHandle<Self>) {
+    fn update_input_region(&mut self, compositor_state: &CompositorState) {
+        let rect = self.dock.input_rect();
+        if rect == self.last_input_rect {
+            return;
+        }
+        self.last_input_rect = rect;
+        if let Ok(region) = Region::new(compositor_state) {
+            region.add(rect.0, rect.1, rect.2, rect.3);
+            self.layer
+                .wl_surface()
+                .set_input_region(Some(region.wl_region()));
+        }
+    }
+
+    fn ensure_egl(&mut self, conn: &Connection) -> Result<(), String> {
+        if self.configured && self.egl.is_none() {
+            let w = self.dock.surface_width as i32;
+            let h = self.dock.surface_height as i32;
+            let egl = EglContext::new(conn, self.layer.wl_surface(), w, h)?;
+            let gl = unsafe { glow::Context::from_loader_function(|s| egl.get_proc_address(s)) };
+            let renderer = unsafe { Renderer::new(gl)? };
+            self.egl = Some(egl);
+            self.renderer = Some(renderer);
+        }
+        Ok(())
+    }
+
+    fn draw(&mut self, compositor_state: &CompositorState, qh: &QueueHandle<App>) {
         if !self.configured || self.frame_pending {
             return;
         }
         let still_animating = self.dock.tick();
         self.apply_layer_layout();
-        self.update_input_region();
+        self.update_input_region(compositor_state);
 
         if let (Some(egl), Some(renderer)) = (&self.egl, &mut self.renderer) {
+            egl.make_current();
             unsafe {
                 self.dock.render(renderer);
             }
@@ -285,27 +366,61 @@ impl App {
         }
         self.need_redraw = still_animating;
     }
+}
 
-    fn update_input_region(&mut self) {
-        let rect = self.dock.input_rect();
-        if rect == self.last_input_rect {
+struct App {
+    conn: Connection,
+    registry_state: RegistryState,
+    seat_state: SeatState,
+    output_state: OutputState,
+    compositor_state: CompositorState,
+    layer_shell: LayerShell,
+    shm: Shm,
+    screencopy: Option<ZwlrScreencopyManagerV1>,
+    pointer: Option<wl_pointer::WlPointer>,
+
+    root_config: Config,
+    bars: Vec<BarInstance>,
+    active_pointer_bar: Option<usize>,
+    should_quit: bool,
+    scale_factor: i32,
+}
+
+impl App {
+    fn sync_bars_from_config(&mut self, qh: &QueueHandle<Self>) {
+        let effective = self.root_config.effective_bars();
+        if effective.len() != self.bars.len() {
+            self.bars.clear();
+            self.active_pointer_bar = None;
+            for (idx, cfg) in effective.into_iter().enumerate() {
+                self.bars.push(BarInstance::new(
+                    &self.compositor_state,
+                    &self.layer_shell,
+                    qh,
+                    cfg,
+                    idx == 0,
+                ));
+            }
             return;
         }
-        self.last_input_rect = rect;
-        if let Ok(region) = Region::new(&self.compositor_state) {
-            region.add(rect.0, rect.1, rect.2, rect.3);
-            self.layer
-                .wl_surface()
-                .set_input_region(Some(region.wl_region()));
+        for (bar, cfg) in self.bars.iter_mut().zip(effective.into_iter()) {
+            bar.dock.config = cfg;
+            bar.dock.rebuild_items();
+            bar.need_redraw = true;
+            bar.recreate_layer_if_needed(&self.compositor_state, &self.layer_shell, qh);
         }
     }
 
-    fn handle_ipc(&mut self, cmd: IpcCommand, stream: UnixStream) {
+    fn handle_ipc(&mut self, cmd: IpcCommand, stream: UnixStream, qh: &QueueHandle<Self>) {
         let resp = match cmd {
             IpcCommand::SetTheme { theme } => {
-                self.dock.config.theme = theme;
-                let _ = self.dock.config.save();
-                self.need_redraw = true;
+                self.root_config.theme = theme;
+                let _ = self.root_config.save();
+                if let Some(bar) = self.bars.first_mut() {
+                    bar.dock.config.theme = theme;
+                    bar.need_redraw = true;
+                    bar.recreate_layer_if_needed(&self.compositor_state, &self.layer_shell, qh);
+                }
                 IpcResponse {
                     ok: true,
                     message: format!("theme set to {}", theme.as_str()),
@@ -313,10 +428,15 @@ impl App {
                 }
             }
             IpcCommand::SetTransparent { border } => {
-                self.dock.config.theme = ThemePreset::Transparent;
-                self.dock.config.transparent_border = border;
-                let _ = self.dock.config.save();
-                self.need_redraw = true;
+                self.root_config.theme = ThemePreset::Transparent;
+                self.root_config.transparent_border = border;
+                let _ = self.root_config.save();
+                if let Some(bar) = self.bars.first_mut() {
+                    bar.dock.config.theme = ThemePreset::Transparent;
+                    bar.dock.config.transparent_border = border;
+                    bar.need_redraw = true;
+                    bar.recreate_layer_if_needed(&self.compositor_state, &self.layer_shell, qh);
+                }
                 IpcResponse {
                     ok: true,
                     message: format!(
@@ -327,9 +447,13 @@ impl App {
                 }
             }
             IpcCommand::SetPosition { position } => {
-                self.dock.config.position = position;
-                let _ = self.dock.config.save();
-                self.need_redraw = true;
+                self.root_config.position = position;
+                let _ = self.root_config.save();
+                if let Some(bar) = self.bars.first_mut() {
+                    bar.dock.config.position = position;
+                    bar.need_redraw = true;
+                    bar.recreate_layer_if_needed(&self.compositor_state, &self.layer_shell, qh);
+                }
                 IpcResponse {
                     ok: true,
                     message: format!("position set to {}", position.as_str()),
@@ -337,9 +461,12 @@ impl App {
                 }
             }
             IpcCommand::SetVisibility { mode } => {
-                self.dock.config.visibility = mode;
-                let _ = self.dock.config.save();
-                self.need_redraw = true;
+                self.root_config.visibility = mode;
+                let _ = self.root_config.save();
+                if let Some(bar) = self.bars.first_mut() {
+                    bar.dock.config.visibility = mode;
+                    bar.need_redraw = true;
+                }
                 IpcResponse {
                     ok: true,
                     message: format!("visibility set to {}", mode.as_str()),
@@ -347,10 +474,13 @@ impl App {
                 }
             }
             IpcCommand::SetGrouping { mode } => {
-                self.dock.config.window_grouping = mode;
-                let _ = self.dock.config.save();
-                self.dock.rebuild_items();
-                self.need_redraw = true;
+                self.root_config.window_grouping = mode;
+                let _ = self.root_config.save();
+                if let Some(bar) = self.bars.first_mut() {
+                    bar.dock.config.window_grouping = mode;
+                    bar.dock.rebuild_items();
+                    bar.need_redraw = true;
+                }
                 IpcResponse {
                     ok: true,
                     message: format!("window grouping set to {}", mode.as_str()),
@@ -358,9 +488,12 @@ impl App {
                 }
             }
             IpcCommand::SetBadgeColor { color } => {
-                self.dock.config.badge_color = color.clone();
-                let _ = self.dock.config.save();
-                self.need_redraw = true;
+                self.root_config.badge_color = color.clone();
+                let _ = self.root_config.save();
+                if let Some(bar) = self.bars.first_mut() {
+                    bar.dock.config.badge_color = color.clone();
+                    bar.need_redraw = true;
+                }
                 IpcResponse {
                     ok: true,
                     message: format!("badge color set to {color}"),
@@ -368,35 +501,46 @@ impl App {
                 }
             }
             IpcCommand::SetIconSize { size } => {
-                self.dock.config.icon_size = size.clamp(28.0, 96.0);
-                let _ = self.dock.config.save();
-                self.need_redraw = true;
+                let sz = size.clamp(28.0, 96.0);
+                self.root_config.icon_size = sz;
+                let _ = self.root_config.save();
+                if let Some(bar) = self.bars.first_mut() {
+                    bar.dock.config.icon_size = sz;
+                    bar.need_redraw = true;
+                }
                 IpcResponse {
                     ok: true,
-                    message: format!("icon size set to {}", self.dock.config.icon_size),
+                    message: format!("icon size set to {sz}"),
                     config: None,
                 }
             }
             IpcCommand::SetMagnification { enabled, scale } => {
-                self.dock.config.magnification_enabled = enabled;
+                self.root_config.magnification_enabled = enabled;
                 if let Some(s) = scale {
-                    self.dock.config.magnification_scale = s.clamp(1.0, 2.2);
+                    self.root_config.magnification_scale = s.clamp(1.0, 2.2);
                 }
-                let _ = self.dock.config.save();
-                self.need_redraw = true;
+                let _ = self.root_config.save();
+                if let Some(bar) = self.bars.first_mut() {
+                    bar.dock.config.magnification_enabled = enabled;
+                    bar.dock.config.magnification_scale = self.root_config.magnification_scale;
+                    bar.need_redraw = true;
+                }
                 IpcResponse {
                     ok: true,
                     message: format!(
                         "magnification {} (scale {:.2})",
                         if enabled { "enabled" } else { "disabled" },
-                        self.dock.config.magnification_scale
+                        self.root_config.magnification_scale
                     ),
                     config: None,
                 }
             }
             IpcCommand::SetBounce { enabled } => {
-                self.dock.config.bounce_enabled = enabled;
-                let _ = self.dock.config.save();
+                self.root_config.bounce_enabled = enabled;
+                let _ = self.root_config.save();
+                if let Some(bar) = self.bars.first_mut() {
+                    bar.dock.config.bounce_enabled = enabled;
+                }
                 IpcResponse {
                     ok: true,
                     message: format!(
@@ -407,26 +551,40 @@ impl App {
                 }
             }
             IpcCommand::SetAnimationSpeed { speed } => {
-                self.dock.config.animation_speed = speed.clamp(0.25, 3.0);
-                let _ = self.dock.config.save();
+                let sp = speed.clamp(0.25, 3.0);
+                self.root_config.animation_speed = sp;
+                let _ = self.root_config.save();
+                if let Some(bar) = self.bars.first_mut() {
+                    bar.dock.config.animation_speed = sp;
+                }
                 IpcResponse {
                     ok: true,
-                    message: format!("animation speed set to {:.2}", self.dock.config.animation_speed),
+                    message: format!("animation speed set to {sp:.2}"),
                     config: None,
                 }
             }
             IpcCommand::Pin { app_id } => {
                 if !self
-                    .dock
-                    .config
+                    .root_config
                     .pinned_apps
                     .iter()
                     .any(|p| p.eq_ignore_ascii_case(&app_id))
                 {
-                    self.dock.config.pinned_apps.push(app_id.clone());
-                    let _ = self.dock.config.save();
-                    self.dock.rebuild_items();
-                    self.need_redraw = true;
+                    self.root_config.pinned_apps.push(app_id.clone());
+                    let _ = self.root_config.save();
+                }
+                if let Some(bar) = self.bars.first_mut() {
+                    if !bar
+                        .dock
+                        .config
+                        .pinned_apps
+                        .iter()
+                        .any(|p| p.eq_ignore_ascii_case(&app_id))
+                    {
+                        bar.dock.config.pinned_apps.push(app_id.clone());
+                        bar.dock.rebuild_items();
+                        bar.need_redraw = true;
+                    }
                 }
                 IpcResponse {
                     ok: true,
@@ -435,13 +593,18 @@ impl App {
                 }
             }
             IpcCommand::Unpin { app_id } => {
-                self.dock
-                    .config
+                self.root_config
                     .pinned_apps
                     .retain(|p| !p.eq_ignore_ascii_case(&app_id));
-                let _ = self.dock.config.save();
-                self.dock.rebuild_items();
-                self.need_redraw = true;
+                let _ = self.root_config.save();
+                if let Some(bar) = self.bars.first_mut() {
+                    bar.dock
+                        .config
+                        .pinned_apps
+                        .retain(|p| !p.eq_ignore_ascii_case(&app_id));
+                    bar.dock.rebuild_items();
+                    bar.need_redraw = true;
+                }
                 IpcResponse {
                     ok: true,
                     message: format!("unpinned {app_id}"),
@@ -449,9 +612,8 @@ impl App {
                 }
             }
             IpcCommand::Reload => {
-                self.dock.config = Config::load();
-                self.dock.rebuild_items();
-                self.need_redraw = true;
+                self.root_config = Config::load();
+                self.sync_bars_from_config(qh);
                 IpcResponse {
                     ok: true,
                     message: "reloaded config".to_string(),
@@ -461,7 +623,7 @@ impl App {
             IpcCommand::Status => IpcResponse {
                 ok: true,
                 message: "running".to_string(),
-                config: Some(self.dock.config.clone()),
+                config: Some(self.root_config.clone()),
             },
             IpcCommand::Quit => {
                 self.should_quit = true;
@@ -473,6 +635,62 @@ impl App {
             }
         };
         ipc::write_response(stream, &resp);
+    }
+
+    fn maybe_capture_backdrops(&mut self, qh: &QueueHandle<Self>) {
+        let Some(mgr) = &self.screencopy else {
+            return;
+        };
+        let Some(output) = self.output_state.outputs().next() else {
+            return;
+        };
+        let Some(info) = self.output_state.info(&output) else {
+            return;
+        };
+        let (out_w, out_h) = info.logical_size.unwrap_or((1920, 1080));
+
+        for (idx, bar) in self.bars.iter_mut().enumerate() {
+            if bar.capture_in_flight || !bar.configured || bar.renderer.is_none() {
+                continue;
+            }
+            if bar.dock.hide_spring.value > 0.95 {
+                continue;
+            }
+            let needs_backdrop = matches!(
+                bar.dock.config.theme,
+                ThemePreset::LiquidLight | ThemePreset::LiquidDark | ThemePreset::Blur
+            );
+            if !needs_backdrop || bar.last_capture.elapsed() < Duration::from_millis(250) {
+                continue;
+            }
+
+            let (cap_x, cap_y, cap_w, cap_h) = if bar.dock.config.position.is_vertical() {
+                let cw = 84.min(out_w / 4).max(16);
+                let ch = (bar.dock.surface_height as i32).min(out_h).max(64);
+                let cy = ((out_h - ch) / 2).max(0);
+                let cx = if bar.dock.config.position == DockPosition::Left {
+                    (bar.dock.surface_width as i32 + 4).min(out_w - cw).max(0)
+                } else {
+                    (out_w - bar.dock.surface_width as i32 - cw - 4).max(0)
+                };
+                (cx, cy, cw, ch)
+            } else {
+                let cw = (bar.dock.surface_width as i32).min(out_w).max(64);
+                let ch = 84.min(out_h / 4).max(16);
+                let cx = ((out_w - cw) / 2).max(0);
+                let cy = if bar.dock.config.position == DockPosition::Top {
+                    (bar.dock.surface_height as i32 + 4).min(out_h - ch).max(0)
+                } else {
+                    (out_h - bar.dock.surface_height as i32 - 4).max(0)
+                };
+                (cx, cy, cw, ch)
+            };
+
+            bar.pending_cap_buf = None;
+            bar.capture_in_flight = true;
+            bar.last_capture = Instant::now();
+            let _ = mgr.capture_output_region(0, &output, cap_x, cap_y, cap_w, cap_h, qh, idx);
+        }
     }
 }
 
@@ -493,44 +711,24 @@ pub fn run_daemon() -> Result<(), String> {
     let output_state = OutputState::new(&globals, &qh);
     let registry_state = RegistryState::new(&globals);
 
-    let config = Config::load();
-    let dock = DockState::new(config);
-    let init_pos = dock.config.position;
-    let (init_w, init_h) = dock.desired_surface_size();
-    let init_margin = dock.desired_edge_margin();
-    let init_anchor = match init_pos {
-        DockPosition::Bottom => Anchor::BOTTOM,
-        DockPosition::Top => Anchor::TOP,
-        DockPosition::Left => Anchor::LEFT,
-        DockPosition::Right => Anchor::RIGHT,
-    };
-
-    let init_ns = layer_namespace(dock.config.theme);
-    let surface = compositor_state.create_surface(&qh);
-    let layer = layer_shell.create_layer_surface(
-        &qh,
-        surface,
-        Layer::Overlay,
-        Some(init_ns),
-        None,
-    );
-    layer.set_anchor(init_anchor);
-    layer.set_size(init_w, init_h);
-    match init_pos {
-        DockPosition::Bottom => layer.set_margin(0, 0, init_margin, 0),
-        DockPosition::Top => layer.set_margin(init_margin, 0, 0, 0),
-        DockPosition::Left => layer.set_margin(0, 0, 0, init_margin),
-        DockPosition::Right => layer.set_margin(0, init_margin, 0, 0),
-    }
-    layer.set_exclusive_zone(-1);
-    layer.set_keyboard_interactivity(KeyboardInteractivity::None);
-    layer.commit();
-
     let (ipc_tx, ipc_rx) = mpsc::channel();
     ipc::start_ipc_server(ipc_tx)?;
 
     let (niri_tx, niri_rx) = mpsc::channel();
     niri::start_event_stream(niri_tx);
+
+    let root_config = Config::load();
+    let effective = root_config.effective_bars();
+    let mut bars = Vec::with_capacity(effective.len());
+    for (idx, cfg) in effective.into_iter().enumerate() {
+        bars.push(BarInstance::new(
+            &compositor_state,
+            &layer_shell,
+            &qh,
+            cfg,
+            idx == 0,
+        ));
+    }
 
     let mut app = App {
         conn: conn.clone(),
@@ -541,36 +739,26 @@ pub fn run_daemon() -> Result<(), String> {
         layer_shell,
         shm,
         screencopy,
-        backdrop: None,
-        pending_cap_buf: None,
-        capture_in_flight: false,
-        last_capture: Instant::now() - Duration::from_secs(10),
-        layer,
-        current_namespace: init_ns,
-        current_position: init_pos,
         pointer: None,
-        egl: None,
-        renderer: None,
-        dock,
-        configured: false,
-        frame_pending: false,
-        need_redraw: true,
+        root_config,
+        bars,
+        active_pointer_bar: None,
         should_quit: false,
-        last_input_rect: (0, 0, 0, 0),
-        last_layout: (init_pos, init_w, init_h, init_margin),
         scale_factor: 1,
     };
 
     let mut event_loop: EventLoop<App> =
         EventLoop::try_new().map_err(|e| format!("calloop init failed: {e}"))?;
-    WaylandSource::new(conn.clone(), event_queue)
+    WaylandSource::new(conn, event_queue)
         .insert(event_loop.handle())
         .map_err(|e| format!("WaylandSource insert failed: {e}"))?;
 
     loop {
-        let timeout = if app.need_redraw && !app.frame_pending {
+        let any_need = app.bars.iter().any(|b| b.need_redraw);
+        let any_ready = app.bars.iter().any(|b| b.need_redraw && !b.frame_pending);
+        let timeout = if any_ready {
             Duration::from_millis(4)
-        } else if app.need_redraw {
+        } else if any_need {
             Duration::from_millis(8)
         } else {
             Duration::from_millis(50)
@@ -581,35 +769,28 @@ pub fn run_daemon() -> Result<(), String> {
             .map_err(|e| format!("event loop error: {e}"))?;
 
         while let Ok(ev) = niri_rx.try_recv() {
-            app.dock.handle_niri_event(ev);
-            app.need_redraw = true;
+            for bar in &mut app.bars {
+                bar.dock.handle_niri_event(ev.clone());
+                bar.need_redraw = true;
+            }
         }
         while let Ok((cmd, stream)) = ipc_rx.try_recv() {
-            app.handle_ipc(cmd, stream);
-            app.recreate_layer_if_needed(&qh);
+            app.handle_ipc(cmd, stream, &qh);
         }
 
         if app.should_quit {
             break;
         }
 
-        if app.configured && app.egl.is_none() {
-            let w = app.dock.surface_width as i32;
-            let h = app.dock.surface_height as i32;
-            let egl = EglContext::new(&app.conn, app.layer.wl_surface(), w, h)?;
-            let gl = unsafe {
-                glow::Context::from_loader_function(|s| egl.get_proc_address(s))
-            };
-            let renderer = unsafe { Renderer::new(gl)? };
-            app.egl = Some(egl);
-            app.renderer = Some(renderer);
+        let conn_ref = app.conn.clone();
+        for bar in &mut app.bars {
+            bar.ensure_egl(&conn_ref)?;
+            if bar.need_redraw && !bar.frame_pending {
+                bar.draw(&app.compositor_state, &qh);
+            }
         }
 
-        if app.need_redraw && !app.frame_pending {
-            app.draw(&qh);
-        }
-
-        app.maybe_capture_backdrop(&qh);
+        app.maybe_capture_backdrops(&qh);
     }
 
     let _ = std::fs::remove_file(ipc::socket_path());
@@ -640,12 +821,18 @@ impl CompositorHandler for App {
         &mut self,
         _conn: &Connection,
         qh: &QueueHandle<Self>,
-        _surface: &wl_surface::WlSurface,
+        surface: &wl_surface::WlSurface,
         _time: u32,
     ) {
-        self.frame_pending = false;
-        if self.need_redraw {
-            self.draw(qh);
+        if let Some(bar) = self
+            .bars
+            .iter_mut()
+            .find(|b| b.layer.wl_surface() == surface)
+        {
+            bar.frame_pending = false;
+            if bar.need_redraw {
+                bar.draw(&self.compositor_state, qh);
+            }
         }
     }
 
@@ -697,7 +884,7 @@ impl OutputHandler for App {
 
 impl LayerShellHandler for App {
     fn closed(&mut self, _conn: &Connection, _qh: &QueueHandle<Self>, layer: &LayerSurface) {
-        if layer == &self.layer {
+        if self.bars.len() <= 1 && self.bars.first().map(|b| &b.layer) == Some(layer) {
             self.should_quit = true;
         }
     }
@@ -706,28 +893,30 @@ impl LayerShellHandler for App {
         &mut self,
         _conn: &Connection,
         qh: &QueueHandle<Self>,
-        _layer: &LayerSurface,
+        layer: &LayerSurface,
         configure: LayerSurfaceConfigure,
         _serial: u32,
     ) {
-        let w = if configure.new_size.0 > 0 {
-            configure.new_size.0
-        } else {
-            SURFACE_WIDTH
-        };
-        let h = if configure.new_size.1 > 0 {
-            configure.new_size.1
-        } else {
-            SURFACE_HEIGHT
-        };
-        self.dock.surface_width = w as f32;
-        self.dock.surface_height = h as f32;
-        if let Some(egl) = &self.egl {
-            egl.resize(w as i32, h as i32);
+        if let Some(bar) = self.bars.iter_mut().find(|b| &b.layer == layer) {
+            let w = if configure.new_size.0 > 0 {
+                configure.new_size.0
+            } else {
+                bar.dock.desired_surface_size().0
+            };
+            let h = if configure.new_size.1 > 0 {
+                configure.new_size.1
+            } else {
+                bar.dock.desired_surface_size().1
+            };
+            bar.dock.surface_width = w as f32;
+            bar.dock.surface_height = h as f32;
+            if let Some(egl) = &bar.egl {
+                egl.resize(w as i32, h as i32);
+            }
+            bar.configured = true;
+            bar.need_redraw = true;
+            bar.draw(&self.compositor_state, qh);
         }
-        self.configured = true;
-        self.need_redraw = true;
-        self.draw(qh);
     }
 }
 
@@ -772,23 +961,49 @@ impl PointerHandler for App {
         events: &[PointerEvent],
     ) {
         for event in events {
+            let target_idx = self
+                .bars
+                .iter()
+                .position(|b| *b.layer.wl_surface() == event.surface)
+                .or(self.active_pointer_bar);
+
             let (x, y) = (event.position.0 as f32, event.position.1 as f32);
             match event.kind {
-                PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
-                    self.dock.on_pointer_move(x, y);
-                    self.need_redraw = true;
+                PointerEventKind::Enter { .. } => {
+                    if let Some(idx) = self
+                        .bars
+                        .iter()
+                        .position(|b| *b.layer.wl_surface() == event.surface)
+                    {
+                        self.active_pointer_bar = Some(idx);
+                        self.bars[idx].dock.on_pointer_move(x, y);
+                        self.bars[idx].need_redraw = true;
+                    }
+                }
+                PointerEventKind::Motion { .. } => {
+                    if let Some(idx) = target_idx {
+                        self.bars[idx].dock.on_pointer_move(x, y);
+                        self.bars[idx].need_redraw = true;
+                    }
                 }
                 PointerEventKind::Leave { .. } => {
-                    self.dock.on_pointer_leave();
-                    self.need_redraw = true;
+                    if let Some(idx) = target_idx {
+                        self.bars[idx].dock.on_pointer_leave();
+                        self.bars[idx].need_redraw = true;
+                    }
+                    if self.active_pointer_bar == target_idx {
+                        self.active_pointer_bar = None;
+                    }
                 }
                 PointerEventKind::Press { button, .. } => {
-                    if button == BTN_LEFT {
-                        self.dock.on_left_click();
-                        self.need_redraw = true;
-                    } else if button == BTN_RIGHT {
-                        self.dock.on_right_click();
-                        self.need_redraw = true;
+                    if let Some(idx) = target_idx {
+                        if button == BTN_LEFT {
+                            self.bars[idx].dock.on_left_click();
+                            self.bars[idx].need_redraw = true;
+                        } else if button == BTN_RIGHT {
+                            self.bars[idx].dock.on_right_click();
+                            self.bars[idx].need_redraw = true;
+                        }
                     }
                 }
                 _ => {}
@@ -798,70 +1013,21 @@ impl PointerHandler for App {
 }
 
 impl App {
-    fn maybe_capture_backdrop(&mut self, qh: &QueueHandle<Self>) {
-        if self.capture_in_flight || !self.configured || self.renderer.is_none() {
-            return;
-        }
-        if self.dock.hide_spring.value > 0.95 {
-            return;
-        }
-        let needs_backdrop = matches!(
-            self.dock.config.theme,
-            ThemePreset::LiquidLight | ThemePreset::LiquidDark | ThemePreset::Blur
-        );
-        if !needs_backdrop || self.last_capture.elapsed() < Duration::from_millis(250) {
-            return;
-        }
-        let Some(mgr) = &self.screencopy else {
-            return;
-        };
-        let Some(output) = self.output_state.outputs().next() else {
-            return;
-        };
-        let Some(info) = self.output_state.info(&output) else {
-            return;
-        };
-        let (out_w, out_h) = info.logical_size.unwrap_or((1920, 1080));
-        let (cap_x, cap_y, cap_w, cap_h) = if self.dock.config.position.is_vertical() {
-            let cw = 84.min(out_w / 4).max(16);
-            let ch = (self.dock.surface_height as i32).min(out_h).max(64);
-            let cy = ((out_h - ch) / 2).max(0);
-            let cx = if self.dock.config.position == DockPosition::Left {
-                (self.dock.surface_width as i32 + 4).min(out_w - cw).max(0)
-            } else {
-                (out_w - self.dock.surface_width as i32 - cw - 4).max(0)
-            };
-            (cx, cy, cw, ch)
-        } else {
-            let cw = (self.dock.surface_width as i32).min(out_w).max(64);
-            let ch = 84.min(out_h / 4).max(16);
-            let cx = ((out_w - cw) / 2).max(0);
-            let cy = if self.dock.config.position == DockPosition::Top {
-                (self.dock.surface_height as i32 + 4).min(out_h - ch).max(0)
-            } else {
-                (out_h - self.dock.surface_height as i32 - 4).max(0)
-            };
-            (cx, cy, cw, ch)
-        };
-
-        self.pending_cap_buf = None;
-        self.capture_in_flight = true;
-        self.last_capture = Instant::now();
-        let _ = mgr.capture_output_region(0, &output, cap_x, cap_y, cap_w, cap_h, qh, ());
-    }
-}
-
-impl App {
     fn start_screencopy_with_buffer(
         state: &mut Self,
+        bar_idx: usize,
         frame: &ZwlrScreencopyFrameV1,
         fmt: wl_shm::Format,
         width: u32,
         height: u32,
         stride: u32,
     ) {
+        let Some(bar) = state.bars.get_mut(bar_idx) else {
+            frame.destroy();
+            return;
+        };
         let byte_size = (stride * height) as usize;
-        let needs_new = state
+        let needs_new = bar
             .backdrop
             .as_ref()
             .map(|b| {
@@ -871,7 +1037,7 @@ impl App {
 
         if needs_new {
             if let Ok(pool) = SlotPool::new(byte_size.max(4096), &state.shm) {
-                state.backdrop = Some(BackdropCapture {
+                bar.backdrop = Some(BackdropCapture {
                     pool,
                     buffer: None,
                     width,
@@ -883,7 +1049,7 @@ impl App {
             }
         }
 
-        if let Some(cap) = &mut state.backdrop {
+        if let Some(cap) = &mut bar.backdrop {
             if let Ok((buf, _)) =
                 cap.pool
                     .create_buffer(width as i32, height as i32, stride as i32, fmt)
@@ -893,7 +1059,7 @@ impl App {
                 return;
             }
         }
-        state.capture_in_flight = false;
+        bar.capture_in_flight = false;
         frame.destroy();
     }
 }
@@ -916,15 +1082,20 @@ impl Dispatch<ZwlrScreencopyManagerV1, ()> for App {
     }
 }
 
-impl Dispatch<ZwlrScreencopyFrameV1, ()> for App {
+impl Dispatch<ZwlrScreencopyFrameV1, usize> for App {
     fn event(
         state: &mut Self,
         frame: &ZwlrScreencopyFrameV1,
         event: zwlr_screencopy_frame_v1::Event,
-        _data: &(),
+        bar_idx: &usize,
         _conn: &Connection,
         _qh: &QueueHandle<Self>,
     ) {
+        let idx = *bar_idx;
+        let Some(bar) = state.bars.get_mut(idx) else {
+            frame.destroy();
+            return;
+        };
         match event {
             zwlr_screencopy_frame_v1::Event::Buffer {
                 format,
@@ -940,33 +1111,32 @@ impl Dispatch<ZwlrScreencopyFrameV1, ()> for App {
                             | wl_shm::Format::Xbgr8888
                             | wl_shm::Format::Abgr8888
                     ) {
-                        // Prefer Xrgb8888/Argb8888 if multiple Buffer events arrive
-                        let replace = state.pending_cap_buf.is_none()
+                        let replace = bar.pending_cap_buf.is_none()
                             || matches!(fmt, wl_shm::Format::Xrgb8888 | wl_shm::Format::Argb8888);
                         if replace {
-                            state.pending_cap_buf = Some((fmt, width, height, stride));
+                            bar.pending_cap_buf = Some((fmt, width, height, stride));
                         }
                     }
                 }
                 if frame.version() < 3 {
-                    if let Some((fmt, w, h, s)) = state.pending_cap_buf.take() {
-                        Self::start_screencopy_with_buffer(state, frame, fmt, w, h, s);
+                    if let Some((fmt, w, h, s)) = bar.pending_cap_buf.take() {
+                        Self::start_screencopy_with_buffer(state, idx, frame, fmt, w, h, s);
                     } else {
-                        state.capture_in_flight = false;
+                        bar.capture_in_flight = false;
                         frame.destroy();
                     }
                 }
             }
             zwlr_screencopy_frame_v1::Event::BufferDone => {
-                if let Some((fmt, w, h, s)) = state.pending_cap_buf.take() {
-                    Self::start_screencopy_with_buffer(state, frame, fmt, w, h, s);
+                if let Some((fmt, w, h, s)) = bar.pending_cap_buf.take() {
+                    Self::start_screencopy_with_buffer(state, idx, frame, fmt, w, h, s);
                 } else {
-                    state.capture_in_flight = false;
+                    bar.capture_in_flight = false;
                     frame.destroy();
                 }
             }
             zwlr_screencopy_frame_v1::Event::Ready { .. } => {
-                if let (Some(cap), Some(renderer)) = (&mut state.backdrop, &mut state.renderer) {
+                if let (Some(cap), Some(renderer)) = (&mut bar.backdrop, &mut bar.renderer) {
                     if let Some(buf) = &cap.buffer {
                         if let Some(slice) = buf.canvas(&mut cap.pool) {
                             let w = cap.width as usize;
@@ -993,6 +1163,9 @@ impl Dispatch<ZwlrScreencopyFrameV1, ()> for App {
                                     dst_px[3] = 255;
                                 }
                             }
+                            if let Some(egl) = &bar.egl {
+                                egl.make_current();
+                            }
                             unsafe {
                                 renderer.update_backdrop(
                                     cap.width,
@@ -1000,16 +1173,16 @@ impl Dispatch<ZwlrScreencopyFrameV1, ()> for App {
                                     &cap.rgba_scratch,
                                 );
                             }
-                            state.need_redraw = true;
+                            bar.need_redraw = true;
                         }
                     }
                     cap.buffer = None;
                 }
-                state.capture_in_flight = false;
+                bar.capture_in_flight = false;
                 frame.destroy();
             }
             zwlr_screencopy_frame_v1::Event::Failed => {
-                state.capture_in_flight = false;
+                bar.capture_in_flight = false;
                 frame.destroy();
             }
             _ => {}

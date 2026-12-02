@@ -1,6 +1,7 @@
 use crate::animation::{damp, gaussian_magnify, launch_bounce_offset, Spring};
 use crate::config::{
-    parse_hex_color, Config, DockPosition, ThemePreset, VisibilityMode, WindowGroupingMode,
+    parse_hex_color, BarFilter, Config, DockPosition, ThemePreset, VisibilityMode,
+    WindowGroupingMode,
 };
 use crate::desktop::DesktopIndex;
 use crate::icons::{IconImage, IconLoader};
@@ -115,7 +116,47 @@ impl DockState {
             windows,
             workspaces,
             surface_width: 1280.0,
-            surface_height: 210.0,
+            surface_height: 300.0,
+            pointer_x: -1000.0,
+            pointer_y: -1000.0,
+            pointer_inside: false,
+            hovered_index: None,
+            pill_rect: [0.0; 4],
+            pill_length_smoothed: 0.0,
+            hide_spring: Spring::new(0.0),
+            tooltip_alpha: 0.0,
+            tooltip_axis: 0.0,
+            context_menu: None,
+            window_switcher: None,
+            last_tick: Instant::now(),
+            animating: true,
+        };
+        state.rebuild_items();
+        state.tick();
+        if state.config.theme.is_compositor_glass() {
+            let (w, h) = state.desired_surface_size();
+            state.surface_width = w as f32;
+            state.surface_height = h as f32;
+            state.tick();
+        }
+        state
+    }
+
+    pub fn new_without_default_pins(config: Config) -> Self {
+        let desktop = DesktopIndex::load();
+        let windows = niri::query_windows();
+        let workspaces = niri::query_workspaces();
+
+        let mut state = Self {
+            config,
+            desktop,
+            icons: IconLoader::new(),
+            loaded_icons: HashMap::new(),
+            items: Vec::new(),
+            windows,
+            workspaces,
+            surface_width: 1280.0,
+            surface_height: 300.0,
             pointer_x: -1000.0,
             pointer_y: -1000.0,
             pointer_inside: false,
@@ -198,7 +239,28 @@ impl DockState {
             .collect();
 
         let ws_idx_map: HashMap<u64, u8> = self.workspaces.iter().map(|ws| (ws.id, ws.idx)).collect();
-        let mut sorted_windows: Vec<NiriWindow> = self.windows.clone();
+        let active_ws_ids: Vec<u64> = self
+            .workspaces
+            .iter()
+            .filter(|ws| ws.is_active || ws.is_focused)
+            .map(|ws| ws.id)
+            .collect();
+
+        let mut sorted_windows: Vec<NiriWindow> = self
+            .windows
+            .iter()
+            .filter(|w| {
+                if self.config.bar_filter == BarFilter::WorkspaceFocused && !active_ws_ids.is_empty()
+                {
+                    w.workspace_id
+                        .map(|id| active_ws_ids.contains(&id))
+                        .unwrap_or(false)
+                } else {
+                    true
+                }
+            })
+            .cloned()
+            .collect();
         sorted_windows.sort_by_key(|w| {
             let ws_idx = w
                 .workspace_id
@@ -212,81 +274,90 @@ impl DockState {
         });
 
         let pinned_apps = self.config.pinned_apps.clone();
+        let include_open = !matches!(self.config.bar_filter, BarFilter::PinnedOnly);
+        let include_pinned_unopened = !matches!(
+            self.config.bar_filter,
+            BarFilter::OpenOnly | BarFilter::WorkspaceFocused
+        );
+
+        let mut grouped: HashMap<String, Vec<(u64, bool)>> = HashMap::new();
+        let mut order_running: Vec<String> = Vec::new();
+        for w in &sorted_windows {
+            let Some(app_id) = w.app_id.as_ref().filter(|s| !s.is_empty()) else {
+                continue;
+            };
+            let key = app_id.to_ascii_lowercase();
+            if !grouped.contains_key(&key) {
+                order_running.push(app_id.clone());
+            }
+            grouped.entry(key).or_default().push((w.id, w.is_focused));
+        }
+
         let mut new_items = Vec::new();
         let mut seen_keys = Vec::new();
 
-        match self.config.window_grouping {
-            WindowGroupingMode::Badge => {
-                let mut grouped: HashMap<String, Vec<(u64, bool)>> = HashMap::new();
-                let mut order_running: Vec<String> = Vec::new();
-                for w in sorted_windows {
-                    let Some(app_id) = w.app_id.as_ref().filter(|s| !s.is_empty()) else {
-                        continue;
-                    };
-                    let key = app_id.to_ascii_lowercase();
-                    if !grouped.contains_key(&key) {
-                        order_running.push(app_id.clone());
+        if include_open {
+            match self.config.window_grouping {
+                WindowGroupingMode::Badge => {
+                    for app_id in order_running {
+                        let key = app_id.to_ascii_lowercase();
+                        if seen_keys.contains(&key) {
+                            continue;
+                        }
+                        seen_keys.push(key.clone());
+                        let is_pinned = pinned_apps.iter().any(|p| p.eq_ignore_ascii_case(&app_id));
+                        let item = self.make_item(
+                            &app_id,
+                            is_pinned,
+                            grouped.get(&key).map(|v| v.as_slice()).unwrap_or(&[]),
+                            prev_scales.get(&key).copied().unwrap_or(1.0),
+                            prev_bounces.get(&key).copied().flatten(),
+                        );
+                        new_items.push(item);
                     }
-                    grouped.entry(key).or_default().push((w.id, w.is_focused));
                 }
-
-                // 1. Opened windows/apps first, ordered left-to-right
-                for app_id in order_running {
-                    let key = app_id.to_ascii_lowercase();
-                    if seen_keys.contains(&key) {
-                        continue;
+                WindowGroupingMode::Separate => {
+                    for w in &sorted_windows {
+                        let Some(app_id) = w.app_id.as_ref().filter(|s| !s.is_empty()) else {
+                            continue;
+                        };
+                        let key = app_id.to_ascii_lowercase();
+                        seen_keys.push(key.clone());
+                        let is_pinned = pinned_apps.iter().any(|p| p.eq_ignore_ascii_case(app_id));
+                        let mut item = self.make_item(
+                            app_id,
+                            is_pinned,
+                            &[(w.id, w.is_focused)],
+                            prev_scales.get(&key).copied().unwrap_or(1.0),
+                            prev_bounces.get(&key).copied().flatten(),
+                        );
+                        if let Some(title) = w.title.as_ref().filter(|t| !t.trim().is_empty()) {
+                            item.display_name = truncate_label(title, 28);
+                        }
+                        new_items.push(item);
                     }
-                    seen_keys.push(key.clone());
-                    let is_pinned = pinned_apps.iter().any(|p| p.eq_ignore_ascii_case(&app_id));
-                    let item = self.make_item(
-                        &app_id,
-                        is_pinned,
-                        grouped.get(&key).map(|v| v.as_slice()).unwrap_or(&[]),
-                        prev_scales.get(&key).copied().unwrap_or(1.0),
-                        prev_bounces.get(&key).copied().flatten(),
-                    );
-                    new_items.push(item);
-                }
-            }
-            WindowGroupingMode::Separate => {
-                // 1. One dock icon per open window, ordered left-to-right
-                for w in &sorted_windows {
-                    let Some(app_id) = w.app_id.as_ref().filter(|s| !s.is_empty()) else {
-                        continue;
-                    };
-                    let key = app_id.to_ascii_lowercase();
-                    seen_keys.push(key.clone());
-                    let is_pinned = pinned_apps.iter().any(|p| p.eq_ignore_ascii_case(app_id));
-                    let mut item = self.make_item(
-                        app_id,
-                        is_pinned,
-                        &[(w.id, w.is_focused)],
-                        prev_scales.get(&key).copied().unwrap_or(1.0),
-                        prev_bounces.get(&key).copied().flatten(),
-                    );
-                    if let Some(title) = w.title.as_ref().filter(|t| !t.trim().is_empty()) {
-                        item.display_name = truncate_label(title, 28);
-                    }
-                    new_items.push(item);
                 }
             }
         }
 
-        // 2. Pinned apps that are not currently open
-        for pinned_id in &pinned_apps {
-            let key = pinned_id.to_ascii_lowercase();
-            if seen_keys.contains(&key) {
-                continue;
+        // Pinned apps (either all pinned apps in PinnedOnly, or unopened pinned apps in All)
+        if include_pinned_unopened {
+            for pinned_id in &pinned_apps {
+                let key = pinned_id.to_ascii_lowercase();
+                if seen_keys.contains(&key) {
+                    continue;
+                }
+                seen_keys.push(key.clone());
+                let wins = grouped.get(&key).map(|v| v.as_slice()).unwrap_or(&[]);
+                let item = self.make_item(
+                    pinned_id,
+                    true,
+                    wins,
+                    prev_scales.get(&key).copied().unwrap_or(1.0),
+                    prev_bounces.get(&key).copied().flatten(),
+                );
+                new_items.push(item);
             }
-            seen_keys.push(key.clone());
-            let item = self.make_item(
-                pinned_id,
-                true,
-                &[],
-                prev_scales.get(&key).copied().unwrap_or(1.0),
-                prev_bounces.get(&key).copied().flatten(),
-            );
-            new_items.push(item);
         }
 
         self.items = new_items;
@@ -411,9 +482,9 @@ impl DockState {
                 (pill_len.max(64), pill_cross.max(48))
             }
         } else if vertical {
-            (210, 720)
+            (300, 720)
         } else {
-            (1280, 210)
+            (1280, 300)
         }
     }
 
@@ -1257,25 +1328,34 @@ impl DockState {
             return;
         }
 
-        // Keep switcher open if pointer is currently inside it
+        // Keep switcher open if pointer is inside it or crossing the 8px bridge gap
         if let Some(sw) = &mut self.window_switcher {
-            if self.pointer_inside
-                && self.pointer_x >= sw.x
-                && self.pointer_x <= sw.x + sw.width
-                && self.pointer_y >= sw.y
-                && self.pointer_y <= sw.y + sw.height
-            {
-                let rel_y = self.pointer_y - sw.y - 6.0;
-                let idx = (rel_y / 30.0).floor() as isize;
-                if idx >= 0 && (idx as usize) < sw.entries.len() {
-                    let row = idx as usize;
-                    sw.hovered_row = Some(row);
-                    let close_x = sw.x + sw.width - 28.0;
-                    sw.hovered_close = if self.pointer_x >= close_x {
-                        Some(row)
+            let in_bridge = self.pointer_inside
+                && self.pointer_x >= sw.x - 10.0
+                && self.pointer_x <= sw.x + sw.width + 10.0
+                && self.pointer_y >= sw.y - 10.0
+                && self.pointer_y <= sw.y + sw.height + 10.0;
+            if in_bridge {
+                if self.pointer_x >= sw.x
+                    && self.pointer_x <= sw.x + sw.width
+                    && self.pointer_y >= sw.y
+                    && self.pointer_y <= sw.y + sw.height
+                {
+                    let rel_y = self.pointer_y - sw.y - 6.0;
+                    let idx = (rel_y / 30.0).floor() as isize;
+                    if idx >= 0 && (idx as usize) < sw.entries.len() {
+                        let row = idx as usize;
+                        sw.hovered_row = Some(row);
+                        let close_x = sw.x + sw.width - 28.0;
+                        sw.hovered_close = if self.pointer_x >= close_x {
+                            Some(row)
+                        } else {
+                            None
+                        };
                     } else {
-                        None
-                    };
+                        sw.hovered_row = None;
+                        sw.hovered_close = None;
+                    }
                 } else {
                     sw.hovered_row = None;
                     sw.hovered_close = None;
@@ -1320,21 +1400,24 @@ impl DockState {
         let width = 232.0;
         let height = entries.len() as f32 * 30.0 + 12.0;
         let icon_s = self.config.icon_size * item.scale;
+        let gap = 8.0;
         let (x, y) = match self.config.position {
             DockPosition::Bottom => (
                 (item.center_axis - width * 0.5).clamp(8.0, self.surface_width - width - 8.0),
-                (item.draw_y - height - 8.0).max(6.0),
+                (item.draw_y.min(self.pill_rect[1]) - height - gap).max(4.0),
             ),
             DockPosition::Top => (
                 (item.center_axis - width * 0.5).clamp(8.0, self.surface_width - width - 8.0),
-                (item.draw_y + icon_s + 8.0).min(self.surface_height - height - 6.0),
+                ((item.draw_y + icon_s).max(self.pill_rect[1] + self.pill_rect[3]) + gap)
+                    .min(self.surface_height - height - 4.0),
             ),
             DockPosition::Left => (
-                (item.draw_x + icon_s + 8.0).min(self.surface_width - width - 6.0),
+                ((item.draw_x + icon_s).max(self.pill_rect[0] + self.pill_rect[2]) + gap)
+                    .min(self.surface_width - width - 4.0),
                 (item.center_axis - height * 0.5).clamp(8.0, self.surface_height - height - 8.0),
             ),
             DockPosition::Right => (
-                (item.draw_x - width - 8.0).max(6.0),
+                (item.draw_x.min(self.pill_rect[0]) - width - gap).max(4.0),
                 (item.center_axis - height * 0.5).clamp(8.0, self.surface_height - height - 8.0),
             ),
         };

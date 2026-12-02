@@ -131,7 +131,7 @@ drizzle settings
 The Settings app adapts automatically to your system Light and Dark theme and organizes every option into four panes:
 
 - **Appearance**: Switch between all 7 themes (`Liquid`, `Liquid Glass Light`, `Liquid Glass Dark`, `Frosted Blur`, `Transparent`, `Total Dark`, `Total Light`) and toggle the 1px glass border for `Transparent`.
-- **Layout**: Anchor the dock to `Bottom`, `Top`, `Left`, or `Right`, choose `Always Show`, `Smart Hide`, or `Auto Hide`, and configure multi-window grouping (`Badge Count` with custom badge color or `Separate Icons`).
+- **Layout**: Manage multiple independent bars (`Add Bar` / `Remove Bar`, e.g. `Bar 1` for `Pinned Only` and `Bar 2` for `Open Apps Only`), anchor each bar to `Bottom`, `Top`, `Left`, or `Right`, choose `Always Show`, `Smart Hide`, or `Auto Hide`, and configure multi-window grouping (`Badge Count` with custom badge color or `Separate Icons`).
 - **Motion**: Adjust base icon size, hover magnification scale, launch bounce, and animation speed.
 - **System**: Start, stop, or restart the dock daemon, toggle autostart on login, and pin or unpin applications.
 
@@ -154,6 +154,7 @@ drizzle smart-hide           Enable smart auto-hide (hides when a window is open
 drizzle autohide             Enable auto-hide mode
 drizzle grouping <mode>      Multi-window mode: 'badge' (default) or 'separate'
 drizzle badge-color <hex>    Set top-right window count badge color (e.g. #ef4444)
+drizzle filter <mode>        Bar content filter: all, pinned-only, open-only, workspace-focused
 drizzle size <px>            Set base icon size (28 - 96)
 drizzle magnify <scale|off>  Set magnification scale (e.g. 1.55) or off
 drizzle bounce <on|off>      Toggle launch bounce animation
