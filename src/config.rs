@@ -87,6 +87,41 @@ impl ThemePreset {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
+pub enum WindowGroupingMode {
+    Badge,
+    Separate,
+}
+
+impl WindowGroupingMode {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            WindowGroupingMode::Badge => "badge",
+            WindowGroupingMode::Separate => "separate",
+        }
+    }
+
+    pub fn from_name(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "badge" | "dot" | "group" | "grouped" => Some(WindowGroupingMode::Badge),
+            "separate" | "split" | "windows" | "per-window" => Some(WindowGroupingMode::Separate),
+            _ => None,
+        }
+    }
+}
+
+pub fn parse_hex_color(s: &str) -> Option<[f32; 4]> {
+    let hex = s.trim().trim_start_matches('#');
+    if hex.len() != 6 {
+        return None;
+    }
+    let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
+    let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
+    let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
+    Some([r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, 1.0])
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum VisibilityMode {
     SmartHide,
     AutoHide,
@@ -118,6 +153,8 @@ pub struct Config {
     pub theme: ThemePreset,
     pub position: DockPosition,
     pub visibility: VisibilityMode,
+    pub window_grouping: WindowGroupingMode,
+    pub badge_color: String,
     pub transparent_border: bool,
     pub icon_size: f32,
     pub magnification_enabled: bool,
@@ -136,6 +173,8 @@ impl Default for Config {
             theme: ThemePreset::Liquid,
             position: DockPosition::Bottom,
             visibility: VisibilityMode::AlwaysShow,
+            window_grouping: WindowGroupingMode::Badge,
+            badge_color: "#ef4444".to_string(),
             transparent_border: false,
             icon_size: 48.0,
             magnification_enabled: true,

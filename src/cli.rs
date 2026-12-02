@@ -1,4 +1,6 @@
-use crate::config::{Config, DockPosition, ThemePreset, VisibilityMode};
+use crate::config::{
+    parse_hex_color, Config, DockPosition, ThemePreset, VisibilityMode, WindowGroupingMode,
+};
 use crate::gui;
 use crate::ipc::{self, IpcCommand};
 use crate::wayland;
@@ -67,6 +69,18 @@ pub enum Commands {
 
     /// Always show the dock
     AlwaysShow,
+
+    /// Set multi-window grouping mode ('badge' or 'separate')
+    Grouping {
+        #[arg(value_name = "MODE")]
+        mode: String,
+    },
+
+    /// Set top-right window count badge color (hex #rrggbb)
+    BadgeColor {
+        #[arg(value_name = "HEX")]
+        color: String,
+    },
 
     /// Set base icon size in pixels (28 - 96)
     Size {
@@ -222,6 +236,39 @@ pub fn run() -> Result<(), String> {
         Commands::Autohide => apply_visibility(VisibilityMode::AutoHide),
         Commands::SmartHide => apply_visibility(VisibilityMode::SmartHide),
         Commands::AlwaysShow => apply_visibility(VisibilityMode::AlwaysShow),
+
+        Commands::Grouping { mode } => {
+            let g = WindowGroupingMode::from_name(&mode).ok_or_else(|| {
+                format!("unknown grouping mode '{mode}': expected 'badge' or 'separate'")
+            })?;
+            let mut cfg = Config::load();
+            cfg.window_grouping = g;
+            cfg.save()?;
+            send_or_note(
+                IpcCommand::SetGrouping { mode: g },
+                &format!("window grouping set to {}", g.as_str()),
+            )
+        }
+
+        Commands::BadgeColor { color } => {
+            if parse_hex_color(&color).is_none() {
+                return Err(format!("invalid hex color '{color}': expected '#rrggbb'"));
+            }
+            let normalized = if color.trim().starts_with('#') {
+                color.trim().to_string()
+            } else {
+                format!("#{}", color.trim())
+            };
+            let mut cfg = Config::load();
+            cfg.badge_color = normalized.clone();
+            cfg.save()?;
+            send_or_note(
+                IpcCommand::SetBadgeColor {
+                    color: normalized.clone(),
+                },
+                &format!("badge color set to {normalized}"),
+            )
+        }
 
         Commands::Size { px } => {
             let mut cfg = Config::load();

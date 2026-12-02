@@ -129,7 +129,7 @@ drizzle settings
 The Settings app adapts automatically to your system Light and Dark theme and organizes every option into four panes:
 
 - **Appearance**: Switch between all 7 themes (`Liquid`, `Liquid Glass Light`, `Liquid Glass Dark`, `Frosted Blur`, `Transparent`, `Total Dark`, `Total Light`) and toggle the 1px glass border for `Transparent`.
-- **Layout**: Anchor the dock to `Bottom`, `Top`, `Left`, or `Right`, and choose `Always Show`, `Smart Hide`, or `Auto Hide`.
+- **Layout**: Anchor the dock to `Bottom`, `Top`, `Left`, or `Right`, choose `Always Show`, `Smart Hide`, or `Auto Hide`, and configure multi-window grouping (`Badge Count` with custom badge color or `Separate Icons`).
 - **Motion**: Adjust base icon size, hover magnification scale, launch bounce, and animation speed.
 - **System**: Start, stop, or restart the dock daemon, toggle autostart on login, and pin or unpin applications.
 
@@ -150,6 +150,8 @@ drizzle pos <side>               Anchor dock to bottom, top, left, or right
 drizzle always-show              Keep the dock always visible (default)
 drizzle smart-hide           Enable smart auto-hide (hides when a window is open)
 drizzle autohide             Enable auto-hide mode
+drizzle grouping <mode>      Multi-window mode: 'badge' (default) or 'separate'
+drizzle badge-color <hex>    Set top-right window count badge color (e.g. #ef4444)
 drizzle size <px>            Set base icon size (28 - 96)
 drizzle magnify <scale|off>  Set magnification scale (e.g. 1.55) or off
 drizzle bounce <on|off>      Toggle launch bounce animation
@@ -175,6 +177,8 @@ Configuration is stored in `~/.config/drizzle/config.toml` and updates automatic
 theme = "liquid"
 position = "bottom"
 visibility = "always-show"
+window_grouping = "badge"
+badge_color = "#ef4444"
 transparent_border = false
 icon_size = 48.0
 magnification_enabled = true
