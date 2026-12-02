@@ -115,7 +115,6 @@ drizzle transparent -y border    Totally transparent dock with a 1px glass borde
 drizzle dark                     Switch to Total Dark theme
 drizzle light                    Switch to Total Light theme
 drizzle pos <side>               Anchor dock to bottom, top, left, or right
-drizzle bottom | top | left | right   Shortcut position commands
 drizzle always-show              Keep the dock always visible (default)
 drizzle smart-hide           Enable smart auto-hide (hides when a window is open)
 drizzle autohide             Enable auto-hide mode
