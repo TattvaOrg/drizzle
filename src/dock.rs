@@ -344,8 +344,18 @@ impl DockState {
     pub fn desired_surface_size(&self) -> (u32, u32) {
         let vertical = self.config.position.is_vertical();
         if self.config.theme.is_compositor_glass() {
-            let pill_len = self.exact_pill_length().ceil() as u32;
-            let pill_cross = (self.config.icon_size + PILL_PAD_CROSS * 2.0).ceil() as u32;
+            let mag_pad = if self.config.magnification_enabled {
+                32.0
+            } else {
+                0.0
+            };
+            let cross_scale = if self.config.magnification_enabled {
+                self.config.magnification_scale.min(1.26)
+            } else {
+                1.0
+            };
+            let pill_len = (self.exact_pill_length() + mag_pad).ceil() as u32;
+            let pill_cross = (self.config.icon_size * cross_scale + PILL_PAD_CROSS * 2.0).ceil() as u32;
             if vertical {
                 (pill_cross.max(48), pill_len.max(64))
             } else {
@@ -359,13 +369,18 @@ impl DockState {
     }
 
     /// Computes the edge margin for `layer.set_margin(...)` in compositor-glass mode
-    /// (including auto-hide slide offset).
+    /// (including auto-hide slide offset, leaving 2px at the edge to re-open on hover).
     pub fn desired_edge_margin(&self) -> i32 {
         if !self.config.theme.is_compositor_glass() {
             return 0;
         }
-        let pill_cross = self.config.icon_size + PILL_PAD_CROSS * 2.0;
-        let hidden_shift = pill_cross + self.config.bottom_margin + 8.0;
+        let cross_scale = if self.config.magnification_enabled {
+            self.config.magnification_scale.min(1.26)
+        } else {
+            1.0
+        };
+        let pill_cross = self.config.icon_size * cross_scale + PILL_PAD_CROSS * 2.0;
+        let hidden_shift = pill_cross + self.config.bottom_margin - 2.0;
         let slide = self.hide_spring.value * hidden_shift;
         (self.config.bottom_margin - slide).round() as i32
     }
@@ -385,7 +400,15 @@ impl DockState {
 
         let icon_size = self.config.icon_size;
         let spacing = self.config.icon_spacing;
-        let pill_cross = icon_size + PILL_PAD_CROSS * 2.0;
+        let pill_cross = if tight {
+            if vertical {
+                self.surface_width
+            } else {
+                self.surface_height
+            }
+        } else {
+            icon_size + PILL_PAD_CROSS * 2.0
+        };
 
         let main_len_surface = if vertical {
             self.surface_height
@@ -412,8 +435,12 @@ impl DockState {
                 && cross_dist <= (self.config.bottom_margin + pill_cross + icon_size * 0.9)
         };
 
-        // In tight compositor-glass mode, keep icon scale uniform (1.0) when unhovered or gently magnified within pill
-        let mag_enabled = self.config.magnification_enabled && !tight;
+        let mag_enabled = self.config.magnification_enabled;
+        let max_mag_scale = if tight {
+            self.config.magnification_scale.min(1.26)
+        } else {
+            self.config.magnification_scale
+        };
 
         let mut total_len = PILL_PAD_MAIN * 2.0;
         let mut has_divider = false;
@@ -439,7 +466,7 @@ impl DockState {
                 };
                 gaussian_magnify(
                     (pointer_main - item_c).abs(),
-                    self.config.magnification_scale,
+                    max_mag_scale,
                     self.config.magnification_radius,
                 )
             } else {
@@ -533,25 +560,26 @@ impl DockState {
             }
 
             let grow = w - icon_size;
+            let cross_base = (pill_cross - icon_size) * 0.5;
             match pos {
                 DockPosition::Bottom => {
-                    let base_y = self.pill_rect[1] + PILL_PAD_CROSS;
+                    let base_y = self.pill_rect[1] + if tight { cross_base } else { PILL_PAD_CROSS };
                     item.draw_x = cursor_axis;
-                    item.draw_y = base_y - grow - bounce;
+                    item.draw_y = (base_y - grow - bounce).max(2.0);
                 }
                 DockPosition::Top => {
-                    let base_y = self.pill_rect[1] + PILL_PAD_CROSS;
+                    let base_y = self.pill_rect[1] + if tight { cross_base } else { PILL_PAD_CROSS };
                     item.draw_x = cursor_axis;
                     item.draw_y = base_y + bounce;
                 }
                 DockPosition::Left => {
-                    let base_x = self.pill_rect[0] + PILL_PAD_CROSS;
+                    let base_x = self.pill_rect[0] + if tight { cross_base } else { PILL_PAD_CROSS };
                     item.draw_x = base_x + bounce;
                     item.draw_y = cursor_axis;
                 }
                 DockPosition::Right => {
-                    let base_x = self.pill_rect[0] + PILL_PAD_CROSS;
-                    item.draw_x = base_x - grow - bounce;
+                    let base_x = self.pill_rect[0] + if tight { cross_base } else { PILL_PAD_CROSS };
+                    item.draw_x = (base_x - grow - bounce).max(2.0);
                     item.draw_y = cursor_axis;
                 }
             }
