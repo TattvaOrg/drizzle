@@ -1,4 +1,4 @@
-use crate::config::{Config, ThemePreset, VisibilityMode};
+use crate::config::{Config, DockPosition, ThemePreset, VisibilityMode};
 use crate::ipc::{self, IpcCommand};
 use crate::wayland;
 use clap::{Args, Parser, Subcommand};
@@ -38,7 +38,29 @@ pub enum Commands {
     /// Switch to Total Light theme
     Light,
 
-    /// Set theme by name (liquid, liquid-light, liquid-dark, blur, total-dark, total-light)
+    /// Switch to transparent theme (-n border for no border, -y border for border)
+    #[command(visible_alias = "transprent")]
+    Transparent(TransparentArgs),
+
+    /// Set dock position (bottom, top, left, right)
+    Pos {
+        #[arg(value_name = "SIDE")]
+        side: String,
+    },
+
+    /// Anchor dock to the bottom edge
+    Bottom,
+
+    /// Anchor dock to the top edge
+    Top,
+
+    /// Anchor dock to the left edge
+    Left,
+
+    /// Anchor dock to the right edge
+    Right,
+
+    /// Set theme by name (liquid, liquid-light, liquid-dark, blur, transparent, total-dark, total-light)
     Theme {
         #[arg(value_name = "NAME")]
         name: String,
@@ -118,6 +140,21 @@ pub struct RebootFlag {
     pub reboot: bool,
 }
 
+#[derive(Args, Debug)]
+pub struct TransparentArgs {
+    /// Disable border (-n border)
+    #[arg(short = 'n', conflicts_with = "yes")]
+    pub no: bool,
+
+    /// Enable border (-y border)
+    #[arg(short = 'y', conflicts_with = "no")]
+    pub yes: bool,
+
+    /// Optional target keyword ('border')
+    #[arg(value_name = "TARGET")]
+    pub target: Option<String>,
+}
+
 pub fn run() -> Result<(), String> {
     let cli = Cli::parse();
     let Some(cmd) = cli.command else {
@@ -150,10 +187,42 @@ pub fn run() -> Result<(), String> {
         Commands::Dark => apply_theme(ThemePreset::TotalDark),
         Commands::Light => apply_theme(ThemePreset::TotalLight),
 
+        Commands::Transparent(args) => {
+            if let Some(t) = &args.target {
+                if !t.eq_ignore_ascii_case("border") {
+                    return Err(format!("unknown argument '{t}': expected 'border'"));
+                }
+            }
+            let border = args.yes && !args.no;
+            let mut cfg = Config::load();
+            cfg.theme = ThemePreset::Transparent;
+            cfg.transparent_border = border;
+            cfg.save()?;
+            send_or_note(
+                IpcCommand::SetTransparent { border },
+                if border {
+                    "theme set to transparent (with border)"
+                } else {
+                    "theme set to transparent (no border)"
+                },
+            )
+        }
+
+        Commands::Pos { side } => {
+            let pos = DockPosition::from_name(&side).ok_or_else(|| {
+                format!("unknown position '{side}': expected bottom, top, left, or right")
+            })?;
+            apply_position(pos)
+        }
+        Commands::Bottom => apply_position(DockPosition::Bottom),
+        Commands::Top => apply_position(DockPosition::Top),
+        Commands::Left => apply_position(DockPosition::Left),
+        Commands::Right => apply_position(DockPosition::Right),
+
         Commands::Theme { name } => {
             let theme = ThemePreset::from_name(&name).ok_or_else(|| {
                 format!(
-                    "unknown theme '{name}': expected liquid, liquid-light, liquid-dark, blur, total-dark, or total-light"
+                    "unknown theme '{name}': expected liquid, liquid-light, liquid-dark, blur, transparent, total-dark, or total-light"
                 )
             })?;
             apply_theme(theme)
@@ -261,6 +330,16 @@ fn apply_visibility(mode: VisibilityMode) -> Result<(), String> {
     send_or_note(
         IpcCommand::SetVisibility { mode },
         &format!("visibility set to {}", mode.as_str()),
+    )
+}
+
+fn apply_position(position: DockPosition) -> Result<(), String> {
+    let mut cfg = Config::load();
+    cfg.position = position;
+    cfg.save()?;
+    send_or_note(
+        IpcCommand::SetPosition { position },
+        &format!("position set to {}", position.as_str()),
     )
 }
 
@@ -421,6 +500,7 @@ fn show_status() -> Result<(), String> {
         }
     );
     println!("theme: {}", cfg.theme.as_str());
+    println!("position: {}", cfg.position.as_str());
     println!("visibility: {}", cfg.visibility.as_str());
     println!("icon_size: {:.0}px", cfg.icon_size);
     println!(

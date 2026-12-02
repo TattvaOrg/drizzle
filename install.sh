@@ -57,7 +57,66 @@ download_file() {
     fi
 }
 
+configure_lniri() {
+    local niri_dir="${HOME}/.config/niri"
+    local drizzle_kdl="${niri_dir}/drizzle.kdl"
+    local config_kdl="${niri_dir}/config.kdl"
+
+    if ! command -v lniri >/dev/null 2>&1; then
+        echo "lniri is not detected - true liquid glass will not be supported without lniri"
+        return 0
+    fi
+
+    mkdir -p "${niri_dir}"
+    cat << 'EOF' > "${drizzle_kdl}"
+layer-rule {
+    match namespace="drizzle-dock"
+    geometry-corner-radius 24
+    background-effect {
+        blur false
+        xray true
+        liquid-glass {
+            mode "kwin-glass"
+            refraction-strength 2.5
+            power-factor 2.5
+            refraction-bevel-intensity 8.0
+            refraction-offset-strength 6.0
+            edge-thickness 0.15
+            fringing 0.25
+            glow-weight 0.0
+        }
+    }
+}
+EOF
+
+    if ! lniri validate -c "${drizzle_kdl}" >/dev/null 2>&1; then
+        rm -f "${drizzle_kdl}"
+        echo "lniri is not detected - true liquid glass will not be supported without lniri"
+        return 0
+    fi
+
+    if [[ -f "${config_kdl}" ]]; then
+        if ! grep -q 'drizzle.kdl' "${config_kdl}"; then
+            cp "${config_kdl}" "${config_kdl}.drizzle.bak"
+            printf '\ninclude "drizzle.kdl"\n' >> "${config_kdl}"
+            if ! lniri validate -c "${config_kdl}" >/dev/null 2>&1; then
+                mv "${config_kdl}.drizzle.bak" "${config_kdl}"
+                echo "Warning: could not validate config.kdl after adding include \"drizzle.kdl\"; restored backup."
+            else
+                rm -f "${config_kdl}.drizzle.bak"
+                echo "Configured lniri liquid-glass layer-rule in ${drizzle_kdl} and included in ${config_kdl}"
+            fi
+        else
+            echo "lniri drizzle.kdl already referenced in ${config_kdl}"
+        fi
+    else
+        printf 'include "drizzle.kdl"\n' > "${config_kdl}"
+        echo "Created ${config_kdl} including ${drizzle_kdl}"
+    fi
+}
+
 install_service_and_start() {
+    configure_lniri
     if command -v systemctl >/dev/null 2>&1; then
         systemctl --user daemon-reload || true
         systemctl --user enable --now drizzle.service || true
