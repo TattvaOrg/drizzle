@@ -161,6 +161,7 @@ struct App {
     shm: Shm,
     screencopy: Option<ZwlrScreencopyManagerV1>,
     backdrop: Option<BackdropCapture>,
+    pending_cap_buf: Option<(wl_shm::Format, u32, u32, u32)>,
     capture_in_flight: bool,
     last_capture: Instant,
 
@@ -520,6 +521,7 @@ pub fn run_daemon() -> Result<(), String> {
         shm,
         screencopy,
         backdrop: None,
+        pending_cap_buf: None,
         capture_in_flight: false,
         last_capture: Instant::now() - Duration::from_secs(10),
         layer,
@@ -799,15 +801,79 @@ impl App {
             return;
         };
         let (out_w, out_h) = info.logical_size.unwrap_or((1920, 1080));
-        let cap_w = (self.dock.surface_width as i32).min(out_w).max(64);
-        let cap_h = 84.min(out_h / 4).max(16);
-        let cap_x = ((out_w - cap_w) / 2).max(0);
-        // Sample the strip right above the dock pill so the dock itself is never captured
-        let cap_y = (out_h - self.dock.surface_height as i32 - 4).max(0);
+        let (cap_x, cap_y, cap_w, cap_h) = if self.dock.config.position.is_vertical() {
+            let cw = 84.min(out_w / 4).max(16);
+            let ch = (self.dock.surface_height as i32).min(out_h).max(64);
+            let cy = ((out_h - ch) / 2).max(0);
+            let cx = if self.dock.config.position == DockPosition::Left {
+                (self.dock.surface_width as i32 + 4).min(out_w - cw).max(0)
+            } else {
+                (out_w - self.dock.surface_width as i32 - cw - 4).max(0)
+            };
+            (cx, cy, cw, ch)
+        } else {
+            let cw = (self.dock.surface_width as i32).min(out_w).max(64);
+            let ch = 84.min(out_h / 4).max(16);
+            let cx = ((out_w - cw) / 2).max(0);
+            let cy = if self.dock.config.position == DockPosition::Top {
+                (self.dock.surface_height as i32 + 4).min(out_h - ch).max(0)
+            } else {
+                (out_h - self.dock.surface_height as i32 - 4).max(0)
+            };
+            (cx, cy, cw, ch)
+        };
 
+        self.pending_cap_buf = None;
         self.capture_in_flight = true;
         self.last_capture = Instant::now();
         let _ = mgr.capture_output_region(0, &output, cap_x, cap_y, cap_w, cap_h, qh, ());
+    }
+}
+
+impl App {
+    fn start_screencopy_with_buffer(
+        state: &mut Self,
+        frame: &ZwlrScreencopyFrameV1,
+        fmt: wl_shm::Format,
+        width: u32,
+        height: u32,
+        stride: u32,
+    ) {
+        let byte_size = (stride * height) as usize;
+        let needs_new = state
+            .backdrop
+            .as_ref()
+            .map(|b| {
+                b.width != width || b.height != height || b.stride != stride || b.format != fmt
+            })
+            .unwrap_or(true);
+
+        if needs_new {
+            if let Ok(pool) = SlotPool::new(byte_size.max(4096), &state.shm) {
+                state.backdrop = Some(BackdropCapture {
+                    pool,
+                    buffer: None,
+                    width,
+                    height,
+                    stride,
+                    format: fmt,
+                    rgba_scratch: vec![0u8; (width * height * 4) as usize],
+                });
+            }
+        }
+
+        if let Some(cap) = &mut state.backdrop {
+            if let Ok((buf, _)) =
+                cap.pool
+                    .create_buffer(width as i32, height as i32, stride as i32, fmt)
+            {
+                frame.copy(buf.wl_buffer());
+                cap.buffer = Some(buf);
+                return;
+            }
+        }
+        state.capture_in_flight = false;
+        frame.destroy();
     }
 }
 
@@ -845,58 +911,38 @@ impl Dispatch<ZwlrScreencopyFrameV1, ()> for App {
                 height,
                 stride,
             } => {
-                let WEnum::Value(fmt) = format else {
-                    state.capture_in_flight = false;
-                    frame.destroy();
-                    return;
-                };
-                if !matches!(
-                    fmt,
-                    wl_shm::Format::Xrgb8888
-                        | wl_shm::Format::Argb8888
-                        | wl_shm::Format::Xbgr8888
-                        | wl_shm::Format::Abgr8888
-                ) {
-                    state.capture_in_flight = false;
-                    frame.destroy();
-                    return;
-                }
-
-                let byte_size = (stride * height) as usize;
-                let needs_new = state
-                    .backdrop
-                    .as_ref()
-                    .map(|b| {
-                        b.width != width || b.height != height || b.stride != stride || b.format != fmt
-                    })
-                    .unwrap_or(true);
-
-                if needs_new {
-                    if let Ok(pool) = SlotPool::new(byte_size.max(4096), &state.shm) {
-                        state.backdrop = Some(BackdropCapture {
-                            pool,
-                            buffer: None,
-                            width,
-                            height,
-                            stride,
-                            format: fmt,
-                            rgba_scratch: vec![0u8; (width * height * 4) as usize],
-                        });
+                if let WEnum::Value(fmt) = format {
+                    if matches!(
+                        fmt,
+                        wl_shm::Format::Xrgb8888
+                            | wl_shm::Format::Argb8888
+                            | wl_shm::Format::Xbgr8888
+                            | wl_shm::Format::Abgr8888
+                    ) {
+                        // Prefer Xrgb8888/Argb8888 if multiple Buffer events arrive
+                        let replace = state.pending_cap_buf.is_none()
+                            || matches!(fmt, wl_shm::Format::Xrgb8888 | wl_shm::Format::Argb8888);
+                        if replace {
+                            state.pending_cap_buf = Some((fmt, width, height, stride));
+                        }
                     }
                 }
-
-                if let Some(cap) = &mut state.backdrop {
-                    if let Ok((buf, _)) =
-                        cap.pool
-                            .create_buffer(width as i32, height as i32, stride as i32, fmt)
-                    {
-                        frame.copy(buf.wl_buffer());
-                        cap.buffer = Some(buf);
-                        return;
+                if frame.version() < 3 {
+                    if let Some((fmt, w, h, s)) = state.pending_cap_buf.take() {
+                        Self::start_screencopy_with_buffer(state, frame, fmt, w, h, s);
+                    } else {
+                        state.capture_in_flight = false;
+                        frame.destroy();
                     }
                 }
-                state.capture_in_flight = false;
-                frame.destroy();
+            }
+            zwlr_screencopy_frame_v1::Event::BufferDone => {
+                if let Some((fmt, w, h, s)) = state.pending_cap_buf.take() {
+                    Self::start_screencopy_with_buffer(state, frame, fmt, w, h, s);
+                } else {
+                    state.capture_in_flight = false;
+                    frame.destroy();
+                }
             }
             zwlr_screencopy_frame_v1::Event::Ready { .. } => {
                 if let (Some(cap), Some(renderer)) = (&mut state.backdrop, &mut state.renderer) {

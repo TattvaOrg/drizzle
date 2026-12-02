@@ -362,7 +362,7 @@ impl DockState {
                 (pill_len.max(64), pill_cross.max(48))
             }
         } else if vertical {
-            (210, 960)
+            (210, 720)
         } else {
             (1280, 210)
         }
