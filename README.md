@@ -5,13 +5,15 @@ A lightweight, low-RAM, macOS-inspired Liquid Glass dock for Wayland, built in R
 ## Features
 
 - **Ultra-Low Memory Footprint**: Built directly on `smithay-client-toolkit`, `wayland-egl`, and OpenGL ES 2.0 (`glow`), avoiding heavy GUI toolkits or JavaScript runtimes.
-- **Six Built-In Themes**:
-  - `liquid` (Pure transparent liquid dock with zero edge lights or borders)
+- **Seven Built-In Themes**:
+  - `liquid` (Default: compositor-backed transparent dock for `lniri` `layer-rule` liquid-glass shaders)
   - `liquid-light` (Ultraclear bright frosted glass with directional specular rim and inner edge refraction)
   - `liquid-dark` (Ultraclear smoked dark glass with translucent rim highlight)
   - `blur` (Frosted blurred dark glass with subtle micro-grain)
+  - `transparent` (`-n border` for pure transparent with no border, `-y border` for transparent with a 1px glass border)
   - `total-dark` (Solid deep obsidian matte dock)
   - `total-light` (Solid crisp alabaster light dock)
+- **Four Screen Positions**: Anchor to `bottom`, `top`, `left`, or `right` with automatic horizontal/vertical layout, inward magnification, tooltips, and auto-hide slide direction.
 - **macOS-Style Smooth Animations**:
   - Frame-rate-independent Gaussian hover magnification wave
   - Damped launch bounce animation
@@ -61,14 +63,18 @@ Both modes install `drizzle` to `~/.local/bin/drizzle` and enable `drizzle.servi
 ## CLI Usage
 
 ```text
-drizzle -h                   Show help and all commands
-drizzle liquid               Switch to pure transparent Liquid theme (no edge lights)
-drizzle liquid light         Switch to Liquid Glass Light theme
-drizzle liquid dark          Switch to Liquid Glass Dark theme
-drizzle blur                 Switch to frosted Blur theme
-drizzle dark                 Switch to Total Dark theme
-drizzle light                Switch to Total Light theme
-drizzle always-show          Keep the dock always visible (default)
+drizzle -h                       Show help and all commands
+drizzle liquid                   Switch to compositor Liquid Glass theme (default)
+drizzle liquid light             Switch to Liquid Glass Light theme
+drizzle liquid dark              Switch to Liquid Glass Dark theme
+drizzle blur                     Switch to frosted Blur theme
+drizzle transparent -n border    Totally transparent dock with no border
+drizzle transparent -y border    Totally transparent dock with a 1px glass border
+drizzle dark                     Switch to Total Dark theme
+drizzle light                    Switch to Total Light theme
+drizzle pos <side>               Anchor dock to bottom, top, left, or right
+drizzle bottom | top | left | right   Shortcut position commands
+drizzle always-show              Keep the dock always visible (default)
 drizzle smart-hide           Enable smart auto-hide (hides when a window is open)
 drizzle autohide             Enable auto-hide mode
 drizzle size <px>            Set base icon size (28 - 96)
@@ -93,8 +99,10 @@ drizzle uninstall            Remove binary and systemd user unit
 Configuration is stored in `~/.config/drizzle/config.toml` and updates automatically whenever you run CLI commands or pin/unpin apps from the dock.
 
 ```toml
-theme = "liquid-dark"
+theme = "liquid"
+position = "bottom"
 visibility = "always-show"
+transparent_border = false
 icon_size = 48.0
 magnification_enabled = true
 magnification_scale = 1.55

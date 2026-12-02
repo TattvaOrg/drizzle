@@ -1,4 +1,4 @@
-use crate::config::{Config, ThemePreset, VisibilityMode};
+use crate::config::{Config, DockPosition, ThemePreset, VisibilityMode};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
@@ -11,6 +11,8 @@ use std::thread;
 #[serde(tag = "cmd", rename_all = "kebab-case")]
 pub enum IpcCommand {
     SetTheme { theme: ThemePreset },
+    SetTransparent { border: bool },
+    SetPosition { position: DockPosition },
     SetVisibility { mode: VisibilityMode },
     SetIconSize { size: f32 },
     SetMagnification { enabled: bool, scale: Option<f32> },

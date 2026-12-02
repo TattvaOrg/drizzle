@@ -1,4 +1,4 @@
-use crate::config::{Config, ThemePreset};
+use crate::config::{Config, DockPosition, ThemePreset};
 use crate::dock::DockState;
 use crate::ipc::{self, IpcCommand, IpcResponse};
 use crate::niri;
@@ -166,15 +166,43 @@ struct App {
     need_redraw: bool,
     should_quit: bool,
     last_input_rect: (i32, i32, i32, i32),
+    last_layout: (DockPosition, u32, u32, i32),
     scale_factor: i32,
 }
 
 impl App {
+    fn apply_layer_layout(&mut self) {
+        let pos = self.dock.config.position;
+        let (w, h) = self.dock.desired_surface_size();
+        let margin = self.dock.desired_edge_margin();
+        let next = (pos, w, h, margin);
+        if next == self.last_layout {
+            return;
+        }
+        self.last_layout = next;
+        let anchor = match pos {
+            DockPosition::Bottom => Anchor::BOTTOM,
+            DockPosition::Top => Anchor::TOP,
+            DockPosition::Left => Anchor::LEFT,
+            DockPosition::Right => Anchor::RIGHT,
+        };
+        self.layer.set_anchor(anchor);
+        self.layer.set_size(w, h);
+        match pos {
+            DockPosition::Bottom => self.layer.set_margin(0, 0, margin, 0),
+            DockPosition::Top => self.layer.set_margin(margin, 0, 0, 0),
+            DockPosition::Left => self.layer.set_margin(0, 0, 0, margin),
+            DockPosition::Right => self.layer.set_margin(0, margin, 0, 0),
+        }
+        self.layer.commit();
+    }
+
     fn draw(&mut self, qh: &QueueHandle<Self>) {
         if !self.configured || self.frame_pending {
             return;
         }
         let still_animating = self.dock.tick();
+        self.apply_layer_layout();
         self.update_input_region();
 
         if let (Some(egl), Some(renderer)) = (&self.egl, &mut self.renderer) {
@@ -214,6 +242,30 @@ impl App {
                 IpcResponse {
                     ok: true,
                     message: format!("theme set to {}", theme.as_str()),
+                    config: None,
+                }
+            }
+            IpcCommand::SetTransparent { border } => {
+                self.dock.config.theme = ThemePreset::Transparent;
+                self.dock.config.transparent_border = border;
+                let _ = self.dock.config.save();
+                self.need_redraw = true;
+                IpcResponse {
+                    ok: true,
+                    message: format!(
+                        "theme set to transparent ({})",
+                        if border { "with border" } else { "no border" }
+                    ),
+                    config: None,
+                }
+            }
+            IpcCommand::SetPosition { position } => {
+                self.dock.config.position = position;
+                let _ = self.dock.config.save();
+                self.need_redraw = true;
+                IpcResponse {
+                    ok: true,
+                    message: format!("position set to {}", position.as_str()),
                     config: None,
                 }
             }
@@ -353,6 +405,18 @@ pub fn run_daemon() -> Result<(), String> {
     let output_state = OutputState::new(&globals, &qh);
     let registry_state = RegistryState::new(&globals);
 
+    let config = Config::load();
+    let dock = DockState::new(config);
+    let init_pos = dock.config.position;
+    let (init_w, init_h) = dock.desired_surface_size();
+    let init_margin = dock.desired_edge_margin();
+    let init_anchor = match init_pos {
+        DockPosition::Bottom => Anchor::BOTTOM,
+        DockPosition::Top => Anchor::TOP,
+        DockPosition::Left => Anchor::LEFT,
+        DockPosition::Right => Anchor::RIGHT,
+    };
+
     let surface = compositor_state.create_surface(&qh);
     let layer = layer_shell.create_layer_surface(
         &qh,
@@ -361,8 +425,14 @@ pub fn run_daemon() -> Result<(), String> {
         Some("drizzle-dock"),
         None,
     );
-    layer.set_anchor(Anchor::BOTTOM);
-    layer.set_size(SURFACE_WIDTH, SURFACE_HEIGHT);
+    layer.set_anchor(init_anchor);
+    layer.set_size(init_w, init_h);
+    match init_pos {
+        DockPosition::Bottom => layer.set_margin(0, 0, init_margin, 0),
+        DockPosition::Top => layer.set_margin(init_margin, 0, 0, 0),
+        DockPosition::Left => layer.set_margin(0, 0, 0, init_margin),
+        DockPosition::Right => layer.set_margin(0, init_margin, 0, 0),
+    }
     layer.set_exclusive_zone(-1);
     layer.set_keyboard_interactivity(KeyboardInteractivity::None);
     layer.commit();
@@ -372,9 +442,6 @@ pub fn run_daemon() -> Result<(), String> {
 
     let (niri_tx, niri_rx) = mpsc::channel();
     niri::start_event_stream(niri_tx);
-
-    let config = Config::load();
-    let dock = DockState::new(config);
 
     let mut app = App {
         registry_state,
@@ -396,6 +463,7 @@ pub fn run_daemon() -> Result<(), String> {
         need_redraw: true,
         should_quit: false,
         last_input_rect: (0, 0, 0, 0),
+        last_layout: (init_pos, init_w, init_h, init_margin),
         scale_factor: 1,
     };
 
@@ -642,10 +710,7 @@ impl App {
         }
         let needs_backdrop = matches!(
             self.dock.config.theme,
-            ThemePreset::Liquid
-                | ThemePreset::LiquidLight
-                | ThemePreset::LiquidDark
-                | ThemePreset::Blur
+            ThemePreset::LiquidLight | ThemePreset::LiquidDark | ThemePreset::Blur
         );
         if !needs_backdrop || self.last_capture.elapsed() < Duration::from_millis(250) {
             return;

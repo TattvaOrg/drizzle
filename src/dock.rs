@@ -1,5 +1,5 @@
 use crate::animation::{damp, gaussian_magnify, launch_bounce_offset, Spring};
-use crate::config::{Config, VisibilityMode};
+use crate::config::{Config, DockPosition, ThemePreset, VisibilityMode};
 use crate::desktop::DesktopIndex;
 use crate::icons::{IconImage, IconLoader};
 use crate::niri::{self, NiriEvent, NiriWindow, NiriWorkspace};
@@ -7,8 +7,8 @@ use crate::renderer::Renderer;
 use std::collections::HashMap;
 use std::time::Instant;
 
-const PILL_PAD_X: f32 = 14.0;
-const PILL_PAD_Y: f32 = 9.0;
+const PILL_PAD_MAIN: f32 = 14.0;
+const PILL_PAD_CROSS: f32 = 9.0;
 const SHADOW_PAD: f32 = 16.0;
 const DIVIDER_GAP: f32 = 14.0;
 const BOUNCE_DURATION: f32 = 0.85;
@@ -23,7 +23,8 @@ pub struct DockItem {
     pub window_ids: Vec<u64>,
     pub is_focused: bool,
     pub scale: f32,
-    pub center_x: f32,
+    pub center_axis: f32,
+    pub draw_x: f32,
     pub draw_y: f32,
     pub bounce_start: Option<Instant>,
 }
@@ -63,10 +64,10 @@ pub struct DockState {
     pub hovered_index: Option<usize>,
 
     pub pill_rect: [f32; 4],
-    pub pill_width_smoothed: f32,
+    pub pill_length_smoothed: f32,
     pub hide_spring: Spring,
     pub tooltip_alpha: f32,
-    pub tooltip_x: f32,
+    pub tooltip_axis: f32,
     pub context_menu: Option<ContextMenu>,
 
     pub last_tick: Instant,
@@ -91,17 +92,17 @@ impl DockState {
             items: Vec::new(),
             windows,
             workspaces,
-            surface_width: 960.0,
-            surface_height: 180.0,
+            surface_width: 1280.0,
+            surface_height: 210.0,
             pointer_x: -1000.0,
             pointer_y: -1000.0,
             pointer_inside: false,
             hovered_index: None,
             pill_rect: [0.0; 4],
-            pill_width_smoothed: 0.0,
+            pill_length_smoothed: 0.0,
             hide_spring: Spring::new(0.0),
             tooltip_alpha: 0.0,
-            tooltip_x: 0.0,
+            tooltip_axis: 0.0,
             context_menu: None,
             last_tick: Instant::now(),
             animating: true,
@@ -173,7 +174,10 @@ impl DockState {
                 .workspace_id
                 .and_then(|id| ws_idx_map.get(&id).copied())
                 .unwrap_or(u8::MAX);
-            let pos = w.layout.pos_in_scrolling_layout.unwrap_or([usize::MAX, usize::MAX]);
+            let pos = w
+                .layout
+                .pos_in_scrolling_layout
+                .unwrap_or([usize::MAX, usize::MAX]);
             (ws_idx, pos[0], pos[1], w.id)
         });
 
@@ -194,7 +198,7 @@ impl DockState {
         let mut new_items = Vec::new();
         let mut seen_keys = Vec::new();
 
-        // 1. Opened windows/apps first, ordered left-to-right
+        // 1. Opened windows/apps first, ordered left-to-right (or top-to-bottom when vertical)
         for app_id in order_running {
             let key = app_id.to_ascii_lowercase();
             if seen_keys.contains(&key) {
@@ -251,7 +255,11 @@ impl DockState {
             .map(|e| e.exec.clone())
             .filter(|e| !e.is_empty())
             .unwrap_or_else(|| vec![app_id.to_string()]);
-        let icon_key = format!("{}::{}", app_id.to_ascii_lowercase(), icon_name.as_deref().unwrap_or(""));
+        let icon_key = format!(
+            "{}::{}",
+            app_id.to_ascii_lowercase(),
+            icon_name.as_deref().unwrap_or("")
+        );
 
         if !self.loaded_icons.contains_key(&icon_key) {
             let img = self.icons.load_icon(icon_name.as_deref(), app_id);
@@ -267,7 +275,8 @@ impl DockState {
             window_ids: wins.iter().map(|(id, _)| *id).collect(),
             is_focused: wins.iter().any(|(_, focused)| *focused),
             scale,
-            center_x: 0.0,
+            center_axis: 0.0,
+            draw_x: 0.0,
             draw_y: 0.0,
             bounce_start,
         }
@@ -281,7 +290,6 @@ impl DockState {
             VisibilityMode::AlwaysShow => false,
             VisibilityMode::AutoHide => true,
             VisibilityMode::SmartHide => {
-                // Hide when the active workspace has at least one window.
                 let active_ws_ids: Vec<u64> = self
                     .workspaces
                     .iter()
@@ -300,6 +308,38 @@ impl DockState {
         }
     }
 
+    /// Computes the ideal LayerSurface `(width, height)` for the current mode.
+    /// In compositor-glass mode (`Liquid` / `Transparent`), the surface tightly hugs the pill
+    /// so `lniri`'s `layer-rule` wraps the exact dock capsule.
+    pub fn desired_surface_size(&self) -> (u32, u32) {
+        let vertical = self.config.position.is_vertical();
+        if self.config.theme.is_compositor_glass() {
+            let pill_len = self.pill_length_smoothed.max(80.0).ceil() as u32;
+            let pill_cross = (self.config.icon_size + PILL_PAD_CROSS * 2.0).ceil() as u32;
+            if vertical {
+                (pill_cross.max(48), pill_len.max(64))
+            } else {
+                (pill_len.max(64), pill_cross.max(48))
+            }
+        } else if vertical {
+            (210, 960)
+        } else {
+            (1280, 210)
+        }
+    }
+
+    /// Computes the edge margin for `layer.set_margin(...)` in compositor-glass mode
+    /// (including auto-hide slide offset).
+    pub fn desired_edge_margin(&self) -> i32 {
+        if !self.config.theme.is_compositor_glass() {
+            return 0;
+        }
+        let pill_cross = self.config.icon_size + PILL_PAD_CROSS * 2.0;
+        let hidden_shift = pill_cross + self.config.bottom_margin + 8.0;
+        let slide = self.hide_spring.value * hidden_shift;
+        (self.config.bottom_margin - slide).round() as i32
+    }
+
     pub fn tick(&mut self) -> bool {
         let now = Instant::now();
         let dt = (now - self.last_tick).as_secs_f32().clamp(0.001, 0.05);
@@ -309,44 +349,66 @@ impl DockState {
         let hide_target = if self.should_hide() { 1.0 } else { 0.0 };
         let mut active = self.hide_spring.step(hide_target, 16.0 * speed, dt);
 
+        let pos = self.config.position;
+        let vertical = pos.is_vertical();
+        let tight = self.config.theme.is_compositor_glass();
+
         let icon_size = self.config.icon_size;
         let spacing = self.config.icon_spacing;
-        let pill_height = icon_size + PILL_PAD_Y * 2.0;
-        let hidden_offset = pill_height + self.config.bottom_margin + 24.0;
-        let y_offset = self.hide_spring.value * hidden_offset;
+        let pill_cross = icon_size + PILL_PAD_CROSS * 2.0;
 
-        let base_pill_bottom = self.surface_height - self.config.bottom_margin + y_offset;
-        let base_icon_y = base_pill_bottom - PILL_PAD_Y - icon_size;
+        let main_len_surface = if vertical {
+            self.surface_height
+        } else {
+            self.surface_width
+        };
+        let pointer_main = if vertical {
+            self.pointer_y
+        } else {
+            self.pointer_x
+        };
 
-        // Determine hover magnification zone
-        let in_mag_zone = self.pointer_inside
-            && self.hide_spring.value < 0.35
-            && self.pointer_y >= (base_pill_bottom - pill_height - icon_size * 0.9);
+        let in_mag_zone = if tight {
+            self.pointer_inside && self.hide_spring.value < 0.35
+        } else {
+            let cross_dist = match pos {
+                DockPosition::Bottom => self.surface_height - self.pointer_y,
+                DockPosition::Top => self.pointer_y,
+                DockPosition::Left => self.pointer_x,
+                DockPosition::Right => self.surface_width - self.pointer_x,
+            };
+            self.pointer_inside
+                && self.hide_spring.value < 0.35
+                && cross_dist <= (self.config.bottom_margin + pill_cross + icon_size * 0.9)
+        };
 
-        let mut total_width = PILL_PAD_X * 2.0;
+        // In tight compositor-glass mode, keep icon scale uniform (1.0) when unhovered or gently magnified within pill
+        let mag_enabled = self.config.magnification_enabled && !tight;
+
+        let mut total_len = PILL_PAD_MAIN * 2.0;
         let mut has_divider = false;
         let mut saw_open = false;
-
-        // First pass: update each icon's scale and compute total width
         let item_count = self.items.len();
-        let mut approx_x = self.surface_width * 0.5 - self.pill_width_smoothed * 0.5 + PILL_PAD_X;
+
+        let mut approx_axis =
+            main_len_surface * 0.5 - self.pill_length_smoothed * 0.5 + PILL_PAD_MAIN;
         for (idx, item) in self.items.iter_mut().enumerate() {
             if !item.window_ids.is_empty() {
                 saw_open = true;
             } else if saw_open && !has_divider {
                 has_divider = true;
-                approx_x += DIVIDER_GAP;
-                total_width += DIVIDER_GAP;
+                approx_axis += DIVIDER_GAP;
+                total_len += DIVIDER_GAP;
             }
 
-            let target_scale = if in_mag_zone && self.config.magnification_enabled {
-                let item_cx = if item.center_x > 1.0 {
-                    item.center_x
+            let target_scale = if in_mag_zone && mag_enabled {
+                let item_c = if item.center_axis > 1.0 {
+                    item.center_axis
                 } else {
-                    approx_x + icon_size * 0.5
+                    approx_axis + icon_size * 0.5
                 };
                 gaussian_magnify(
-                    (self.pointer_x - item_cx).abs(),
+                    (pointer_main - item_c).abs(),
                     self.config.magnification_scale,
                     self.config.magnification_radius,
                 )
@@ -361,33 +423,59 @@ impl DockState {
             item.scale = next_scale;
 
             let w = icon_size * item.scale;
-            total_width += w;
+            total_len += w;
             if idx + 1 < item_count {
-                total_width += spacing;
+                total_len += spacing;
             }
-            approx_x += w + spacing;
+            approx_axis += w + spacing;
         }
 
         if self.items.is_empty() {
-            total_width = 80.0;
+            total_len = 80.0;
         }
 
-        if self.pill_width_smoothed < 1.0 {
-            self.pill_width_smoothed = total_width;
+        if self.pill_length_smoothed < 1.0 {
+            self.pill_length_smoothed = total_len;
         } else {
-            let next_pw = damp(self.pill_width_smoothed, total_width, 20.0 * speed, dt);
-            if (next_pw - self.pill_width_smoothed).abs() > 0.05 {
+            let next_pl = damp(self.pill_length_smoothed, total_len, 20.0 * speed, dt);
+            if (next_pl - self.pill_length_smoothed).abs() > 0.05 {
                 active = true;
             }
-            self.pill_width_smoothed = next_pw;
+            self.pill_length_smoothed = next_pl;
         }
 
-        let pill_x = (self.surface_width - self.pill_width_smoothed) * 0.5;
-        let pill_y = base_pill_bottom - pill_height;
-        self.pill_rect = [pill_x, pill_y, self.pill_width_smoothed, pill_height];
+        let hidden_offset = if tight {
+            0.0
+        } else {
+            (pill_cross + self.config.bottom_margin + 24.0) * self.hide_spring.value
+        };
+        let edge_margin = if tight {
+            0.0
+        } else {
+            self.config.bottom_margin
+        };
 
-        // Second pass: place icons accurately inside the pill
-        let mut cursor_x = pill_x + PILL_PAD_X;
+        let pill_main = (main_len_surface - self.pill_length_smoothed) * 0.5;
+        self.pill_rect = match pos {
+            DockPosition::Bottom => {
+                let bottom = self.surface_height - edge_margin + hidden_offset;
+                [pill_main, bottom - pill_cross, self.pill_length_smoothed, pill_cross]
+            }
+            DockPosition::Top => {
+                let top = edge_margin - hidden_offset;
+                [pill_main, top, self.pill_length_smoothed, pill_cross]
+            }
+            DockPosition::Left => {
+                let left = edge_margin - hidden_offset;
+                [left, pill_main, pill_cross, self.pill_length_smoothed]
+            }
+            DockPosition::Right => {
+                let right = self.surface_width - edge_margin + hidden_offset;
+                [right - pill_cross, pill_main, pill_cross, self.pill_length_smoothed]
+            }
+        };
+
+        let mut cursor_axis = pill_main + PILL_PAD_MAIN;
         let mut passed_open = false;
         let mut added_div = false;
         let mut new_hovered: Option<usize> = None;
@@ -397,42 +485,60 @@ impl DockState {
                 passed_open = true;
             } else if passed_open && !added_div {
                 added_div = true;
-                cursor_x += DIVIDER_GAP;
+                cursor_axis += DIVIDER_GAP;
             }
 
             let w = icon_size * item.scale;
-            let cx = cursor_x + w * 0.5;
-            item.center_x = cx;
+            item.center_axis = cursor_axis + w * 0.5;
 
-            let mut bounce_y = 0.0;
+            let mut bounce = 0.0;
             if let Some(start) = item.bounce_start {
                 let elapsed = (now - start).as_secs_f32() * speed;
                 if elapsed < BOUNCE_DURATION {
-                    bounce_y = launch_bounce_offset(elapsed, BOUNCE_DURATION, 20.0);
+                    bounce = launch_bounce_offset(elapsed, BOUNCE_DURATION, if tight { 8.0 } else { 20.0 });
                     active = true;
                 } else {
                     item.bounce_start = None;
                 }
             }
 
-            // Grow upward from the dock baseline like macOS
-            item.draw_y = base_icon_y - (w - icon_size) - bounce_y;
+            let grow = w - icon_size;
+            match pos {
+                DockPosition::Bottom => {
+                    let base_y = self.pill_rect[1] + PILL_PAD_CROSS;
+                    item.draw_x = cursor_axis;
+                    item.draw_y = base_y - grow - bounce;
+                }
+                DockPosition::Top => {
+                    let base_y = self.pill_rect[1] + PILL_PAD_CROSS;
+                    item.draw_x = cursor_axis;
+                    item.draw_y = base_y + bounce;
+                }
+                DockPosition::Left => {
+                    let base_x = self.pill_rect[0] + PILL_PAD_CROSS;
+                    item.draw_x = base_x + bounce;
+                    item.draw_y = cursor_axis;
+                }
+                DockPosition::Right => {
+                    let base_x = self.pill_rect[0] + PILL_PAD_CROSS;
+                    item.draw_x = base_x - grow - bounce;
+                    item.draw_y = cursor_axis;
+                }
+            }
 
             if in_mag_zone
                 && self.context_menu.is_none()
-                && self.pointer_x >= cursor_x - spacing * 0.4
-                && self.pointer_x <= cursor_x + w + spacing * 0.4
-                && self.pointer_y >= item.draw_y - 8.0
-                && self.pointer_y <= base_pill_bottom
+                && pointer_main >= cursor_axis - spacing * 0.4
+                && pointer_main <= cursor_axis + w + spacing * 0.4
             {
                 new_hovered = Some(idx);
             }
 
-            cursor_x += w + spacing;
+            cursor_axis += w + spacing;
         }
 
         self.hovered_index = new_hovered;
-        let target_tt_alpha = if self.hovered_index.is_some() && self.context_menu.is_none() {
+        let target_tt_alpha = if self.hovered_index.is_some() && self.context_menu.is_none() && !tight {
             1.0
         } else {
             0.0
@@ -442,20 +548,20 @@ impl DockState {
             active = true;
         }
         self.tooltip_alpha = next_tt_alpha;
+
         if let Some(idx) = self.hovered_index {
-            let target_x = self.items[idx].center_x;
-            if self.tooltip_x < 1.0 {
-                self.tooltip_x = target_x;
+            let target_axis = self.items[idx].center_axis;
+            if self.tooltip_axis < 1.0 {
+                self.tooltip_axis = target_axis;
             } else {
-                let nx = damp(self.tooltip_x, target_x, 22.0 * speed, dt);
-                if (nx - self.tooltip_x).abs() > 0.05 {
+                let na = damp(self.tooltip_axis, target_axis, 22.0 * speed, dt);
+                if (na - self.tooltip_axis).abs() > 0.05 {
                     active = true;
                 }
-                self.tooltip_x = nx;
+                self.tooltip_axis = na;
             }
         }
 
-        // Update context menu hover
         if let Some(menu) = &mut self.context_menu {
             if self.pointer_x >= menu.x
                 && self.pointer_x <= menu.x + menu.width
@@ -463,8 +569,7 @@ impl DockState {
                 && self.pointer_y <= menu.y + menu.height
             {
                 let rel_y = self.pointer_y - menu.y - 6.0;
-                let row_h = 28.0;
-                let idx = (rel_y / row_h).floor() as isize;
+                let idx = (rel_y / 28.0).floor() as isize;
                 if idx >= 0 && (idx as usize) < menu.items.len() {
                     menu.hovered_idx = Some(idx as usize);
                 } else {
@@ -516,7 +621,6 @@ impl DockState {
         } else if item.window_ids.len() == 1 {
             niri::focus_window(item.window_ids[0]);
         } else {
-            // Cycle through windows of this app
             let next_id = if item.is_focused {
                 item.window_ids[1 % item.window_ids.len()]
             } else {
@@ -528,6 +632,15 @@ impl DockState {
     }
 
     pub fn on_right_click(&mut self) {
+        if self.config.theme.is_compositor_glass() {
+            // In tight compositor-glass mode, toggle pin directly on right-click if hovered
+            if let Some(idx) = self.hovered_index {
+                let app_id = self.items[idx].app_id.clone();
+                self.toggle_pin(&app_id);
+            }
+            return;
+        }
+
         let Some(idx) = self.hovered_index else {
             self.context_menu = None;
             return;
@@ -550,8 +663,26 @@ impl DockState {
 
         let width = 152.0;
         let height = entries.len() as f32 * 28.0 + 12.0;
-        let x = (item.center_x - width * 0.5).clamp(8.0, self.surface_width - width - 8.0);
-        let y = (item.draw_y - height - 10.0).max(6.0);
+        let (x, y) = match self.config.position {
+            DockPosition::Bottom => (
+                (item.center_axis - width * 0.5).clamp(8.0, self.surface_width - width - 8.0),
+                (item.draw_y - height - 10.0).max(6.0),
+            ),
+            DockPosition::Top => (
+                (item.center_axis - width * 0.5).clamp(8.0, self.surface_width - width - 8.0),
+                (item.draw_y + self.config.icon_size * item.scale + 10.0)
+                    .min(self.surface_height - height - 6.0),
+            ),
+            DockPosition::Left => (
+                (item.draw_x + self.config.icon_size * item.scale + 10.0)
+                    .min(self.surface_width - width - 6.0),
+                (item.center_axis - height * 0.5).clamp(8.0, self.surface_height - height - 8.0),
+            ),
+            DockPosition::Right => (
+                (item.draw_x - width - 10.0).max(6.0),
+                (item.center_axis - height * 0.5).clamp(8.0, self.surface_height - height - 8.0),
+            ),
+        };
 
         self.context_menu = Some(ContextMenu {
             app_id: item.app_id.clone(),
@@ -580,9 +711,7 @@ impl DockState {
                     niri::spawn_command(cmd);
                 }
             }
-            MenuAction::TogglePin => {
-                self.toggle_pin(app_id);
-            }
+            MenuAction::TogglePin => self.toggle_pin(app_id),
             MenuAction::CloseWindow => {
                 if let Some(item) = self
                     .items
@@ -615,57 +744,119 @@ impl DockState {
 
     /// Returns the interactive input rectangle `(x, y, width, height)` for Wayland `wl_region`.
     pub fn input_rect(&self) -> (i32, i32, i32, i32) {
+        if self.config.theme.is_compositor_glass() {
+            return (0, 0, self.surface_width as i32, self.surface_height as i32);
+        }
+
         if let Some(menu) = &self.context_menu {
             let min_x = self.pill_rect[0].min(menu.x) - 12.0;
+            let min_y = self.pill_rect[1].min(menu.y) - 12.0;
             let max_x = (self.pill_rect[0] + self.pill_rect[2]).max(menu.x + menu.width) + 12.0;
-            let min_y = menu.y - 6.0;
-            let h = self.surface_height - min_y;
+            let max_y = (self.pill_rect[1] + self.pill_rect[3]).max(menu.y + menu.height) + 12.0;
             return (
                 min_x.max(0.0) as i32,
                 min_y.max(0.0) as i32,
                 (max_x - min_x).max(20.0) as i32,
-                h.max(20.0) as i32,
+                (max_y - min_y).max(20.0) as i32,
             );
         }
 
         if self.hide_spring.value > 0.85 {
-            // Thin bottom-edge hover trigger strip when hidden
-            let strip_w = (self.pill_width_smoothed + 40.0).max(240.0) as i32;
-            let strip_x = ((self.surface_width as i32 - strip_w) / 2).max(0);
-            let strip_h = 4;
-            let strip_y = (self.surface_height as i32 - strip_h).max(0);
-            return (strip_x, strip_y, strip_w, strip_h);
+            let strip = 4;
+            let len = (self.pill_length_smoothed + 40.0).max(240.0) as i32;
+            return match self.config.position {
+                DockPosition::Bottom => (
+                    ((self.surface_width as i32 - len) / 2).max(0),
+                    (self.surface_height as i32 - strip).max(0),
+                    len,
+                    strip,
+                ),
+                DockPosition::Top => (((self.surface_width as i32 - len) / 2).max(0), 0, len, strip),
+                DockPosition::Left => (0, ((self.surface_height as i32 - len) / 2).max(0), strip, len),
+                DockPosition::Right => (
+                    (self.surface_width as i32 - strip).max(0),
+                    ((self.surface_height as i32 - len) / 2).max(0),
+                    strip,
+                    len,
+                ),
+            };
         }
 
-        let extra_top = if self.pointer_inside {
+        let extra = if self.pointer_inside {
             self.config.icon_size * (self.config.magnification_scale - 1.0) + 28.0
         } else {
             10.0
         };
-        let x = (self.pill_rect[0] - 12.0).max(0.0) as i32;
-        let y = (self.pill_rect[1] - extra_top).max(0.0) as i32;
-        let w = (self.pill_rect[2] + 24.0).max(40.0) as i32;
-        let h = (self.surface_height as i32 - y).max(20);
-        (x, y, w, h)
+        match self.config.position {
+            DockPosition::Bottom => {
+                let x = (self.pill_rect[0] - 12.0).max(0.0) as i32;
+                let y = (self.pill_rect[1] - extra).max(0.0) as i32;
+                let w = (self.pill_rect[2] + 24.0).max(40.0) as i32;
+                let h = (self.surface_height as i32 - y).max(20);
+                (x, y, w, h)
+            }
+            DockPosition::Top => {
+                let x = (self.pill_rect[0] - 12.0).max(0.0) as i32;
+                let w = (self.pill_rect[2] + 24.0).max(40.0) as i32;
+                let h = (self.pill_rect[1] + self.pill_rect[3] + extra) as i32;
+                (x, 0, w, h.max(20))
+            }
+            DockPosition::Left => {
+                let y = (self.pill_rect[1] - 12.0).max(0.0) as i32;
+                let h = (self.pill_rect[3] + 24.0).max(40.0) as i32;
+                let w = (self.pill_rect[0] + self.pill_rect[2] + extra) as i32;
+                (0, y, w.max(20), h)
+            }
+            DockPosition::Right => {
+                let x = (self.pill_rect[0] - extra).max(0.0) as i32;
+                let y = (self.pill_rect[1] - 12.0).max(0.0) as i32;
+                let w = (self.surface_width as i32 - x).max(20);
+                let h = (self.pill_rect[3] + 24.0).max(40.0) as i32;
+                (x, y, w, h)
+            }
+        }
     }
 
     pub unsafe fn render(&mut self, renderer: &mut Renderer) {
         let vp = (self.surface_width, self.surface_height);
         renderer.begin_frame(vp.0 as i32, vp.1 as i32);
 
-        if self.hide_spring.value > 0.995 {
+        if self.hide_spring.value > 0.995 && !self.config.theme.is_compositor_glass() {
             return;
         }
 
-        let colors = self.config.theme.colors();
-        let pill = [
-            self.pill_rect[0] - SHADOW_PAD,
-            self.pill_rect[1] - SHADOW_PAD,
-            self.pill_rect[2] + SHADOW_PAD * 2.0,
-            self.pill_rect[3] + SHADOW_PAD * 2.0,
-        ];
-        let radius = (self.pill_rect[3] * 0.48).min(36.0);
-        renderer.draw_glass_pill(vp, pill, radius, SHADOW_PAD, &colors);
+        let mut colors = self.config.theme.colors();
+        let pos = self.config.position;
+        let vertical = pos.is_vertical();
+        let tight = self.config.theme.is_compositor_glass();
+
+        if self.config.theme == ThemePreset::Transparent && !self.config.transparent_border {
+            colors.border_top[3] = 0.0;
+            colors.border_bottom[3] = 0.0;
+        }
+
+        let draw_pill_shader = match self.config.theme {
+            ThemePreset::Liquid => false,
+            ThemePreset::Transparent => self.config.transparent_border,
+            _ => true,
+        };
+
+        if draw_pill_shader {
+            let pad = if tight { 0.0 } else { SHADOW_PAD };
+            let pill = [
+                self.pill_rect[0] - pad,
+                self.pill_rect[1] - pad,
+                self.pill_rect[2] + pad * 2.0,
+                self.pill_rect[3] + pad * 2.0,
+            ];
+            let cross = if vertical {
+                self.pill_rect[2]
+            } else {
+                self.pill_rect[3]
+            };
+            let radius = (cross * 0.48).min(36.0);
+            renderer.draw_glass_pill(vp, pill, radius, pad, &colors);
+        }
 
         let icon_size = self.config.icon_size;
         let mut saw_open = false;
@@ -677,17 +868,23 @@ impl DockState {
             } else if saw_open && !drew_divider {
                 drew_divider = true;
                 let w = icon_size * item.scale;
-                let div_x = item.center_x - w * 0.5 - DIVIDER_GAP * 0.65;
-                let div_y = self.pill_rect[1] + 12.0;
-                let div_h = (self.pill_rect[3] - 24.0).max(12.0);
-                renderer.draw_solid_round_rect(vp, [div_x, div_y, 1.5, div_h], 0.75, colors.divider);
+                if vertical {
+                    let div_y = item.center_axis - w * 0.5 - DIVIDER_GAP * 0.65;
+                    let div_x = self.pill_rect[0] + 12.0;
+                    let div_w = (self.pill_rect[2] - 24.0).max(12.0);
+                    renderer.draw_solid_round_rect(vp, [div_x, div_y, div_w, 1.5], 0.75, colors.divider);
+                } else {
+                    let div_x = item.center_axis - w * 0.5 - DIVIDER_GAP * 0.65;
+                    let div_y = self.pill_rect[1] + 12.0;
+                    let div_h = (self.pill_rect[3] - 24.0).max(12.0);
+                    renderer.draw_solid_round_rect(vp, [div_x, div_y, 1.5, div_h], 0.75, colors.divider);
+                }
             }
 
             let w = icon_size * item.scale;
-            let x = item.center_x - w * 0.5;
             if let Some(img) = self.loaded_icons.get(&item.icon_key) {
                 let tex = renderer.ensure_icon_texture(&item.icon_key, img);
-                renderer.draw_texture(vp, [x, item.draw_y, w, w], tex, [1.0, 1.0, 1.0, 1.0]);
+                renderer.draw_texture(vp, [item.draw_x, item.draw_y, w, w], tex, [1.0, 1.0, 1.0, 1.0]);
             }
 
             if !item.window_ids.is_empty() {
@@ -696,26 +893,58 @@ impl DockState {
                 } else {
                     colors.dot_inactive
                 };
-                let dot_w = if item.is_focused { 8.0 } else { 4.5 };
-                let dot_h = 4.0;
-                let dot_x = item.center_x - dot_w * 0.5;
-                let dot_y = self.pill_rect[1] + self.pill_rect[3] - 6.0;
+                let (dot_w, dot_h) = if vertical {
+                    (4.0, if item.is_focused { 8.0 } else { 4.5 })
+                } else {
+                    (if item.is_focused { 8.0 } else { 4.5 }, 4.0)
+                };
+                let (dot_x, dot_y) = match pos {
+                    DockPosition::Bottom => (
+                        item.center_axis - dot_w * 0.5,
+                        self.pill_rect[1] + self.pill_rect[3] - 6.0,
+                    ),
+                    DockPosition::Top => (item.center_axis - dot_w * 0.5, self.pill_rect[1] + 2.0),
+                    DockPosition::Left => (self.pill_rect[0] + 2.0, item.center_axis - dot_h * 0.5),
+                    DockPosition::Right => (
+                        self.pill_rect[0] + self.pill_rect[2] - 6.0,
+                        item.center_axis - dot_h * 0.5,
+                    ),
+                };
                 renderer.draw_solid_round_rect(vp, [dot_x, dot_y, dot_w, dot_h], 2.0, dot_col);
             }
         }
 
-        // Floating glass tooltip pill above hovered icon
+        // Floating glass tooltip pill above/beside hovered icon
         if self.tooltip_alpha > 0.02 {
             if let Some(idx) = self.hovered_index {
                 let item = &self.items[idx];
                 let (tw, th) = renderer.measure_text(&item.display_name, 13.0);
-                let pad_x = 12.0;
-                let pad_y = 6.0;
-                let box_w = tw + pad_x * 2.0;
-                let box_h = th + pad_y * 2.0;
-                let box_x = (self.tooltip_x - box_w * 0.5)
-                    .clamp(8.0, self.surface_width - box_w - 8.0);
-                let box_y = (item.draw_y - box_h - 10.0).max(4.0);
+                let box_w = tw + 24.0;
+                let box_h = th + 12.0;
+                let (box_x, box_y) = match pos {
+                    DockPosition::Bottom => (
+                        (self.tooltip_axis - box_w * 0.5)
+                            .clamp(8.0, self.surface_width - box_w - 8.0),
+                        (item.draw_y - box_h - 10.0).max(4.0),
+                    ),
+                    DockPosition::Top => (
+                        (self.tooltip_axis - box_w * 0.5)
+                            .clamp(8.0, self.surface_width - box_w - 8.0),
+                        (item.draw_y + icon_size * item.scale + 10.0)
+                            .min(self.surface_height - box_h - 4.0),
+                    ),
+                    DockPosition::Left => (
+                        (item.draw_x + icon_size * item.scale + 10.0)
+                            .min(self.surface_width - box_w - 4.0),
+                        (self.tooltip_axis - box_h * 0.5)
+                            .clamp(8.0, self.surface_height - box_h - 8.0),
+                    ),
+                    DockPosition::Right => (
+                        (item.draw_x - box_w - 10.0).max(4.0),
+                        (self.tooltip_axis - box_h * 0.5)
+                            .clamp(8.0, self.surface_height - box_h - 8.0),
+                    ),
+                };
 
                 let mut tt_colors = colors;
                 tt_colors.bg = [
