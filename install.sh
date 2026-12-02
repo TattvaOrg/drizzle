@@ -63,23 +63,14 @@ configure_lniri() {
         return 0
     fi
 
-    local config_kdl=""
-    if [[ -n "${LNIRI_CONFIG:-}" && -f "${LNIRI_CONFIG}" ]]; then
-        config_kdl="${LNIRI_CONFIG}"
-    elif [[ -n "${NIRI_CONFIG:-}" && -f "${NIRI_CONFIG}" ]]; then
-        config_kdl="${NIRI_CONFIG}"
-    elif [[ -f "${HOME}/.config/lniri/config.kdl" ]]; then
-        config_kdl="${HOME}/.config/lniri/config.kdl"
-    else
-        config_kdl="${HOME}/.config/niri/config.kdl"
-    fi
+    local config_kdl="${LNIRI_CONFIG:-${HOME}/.config/lniri/config.kdl}"
+    local lniri_dir
+    lniri_dir="$(dirname "${config_kdl}")"
 
-    local niri_dir
-    niri_dir="$(dirname "${config_kdl}")"
-    local drizzle_kdl="${niri_dir}/drizzle.kdl"
-
-    mkdir -p "${niri_dir}"
-    cat << 'EOF' > "${drizzle_kdl}"
+    local tmp_kdl
+    tmp_kdl="$(mktemp)"
+    cat << 'EOF' > "${tmp_kdl}"
+// drizzle-liquid dock rule
 layer-rule {
     match namespace="drizzle-liquid"
     geometry-corner-radius 24
@@ -106,29 +97,33 @@ layer-rule {
 }
 EOF
 
-    if ! lniri validate -c "${drizzle_kdl}" >/dev/null 2>&1; then
-        rm -f "${drizzle_kdl}"
+    if ! lniri validate -c "${tmp_kdl}" >/dev/null 2>&1; then
+        rm -f "${tmp_kdl}"
         echo "lniri is not detected - true liquid glass will not be supported without lniri"
         return 0
     fi
 
+    mkdir -p "${lniri_dir}"
     if [[ -f "${config_kdl}" ]]; then
-        if ! grep -q 'drizzle.kdl' "${config_kdl}"; then
-            cp "${config_kdl}" "${config_kdl}.drizzle.bak"
-            printf '\ninclude "drizzle.kdl"\n' >> "${config_kdl}"
-            if ! lniri validate -c "${config_kdl}" >/dev/null 2>&1; then
-                mv "${config_kdl}.drizzle.bak" "${config_kdl}"
-                echo "Warning: could not validate ${config_kdl} after adding include \"drizzle.kdl\"; restored backup."
-            else
-                rm -f "${config_kdl}.drizzle.bak"
-                echo "Configured lniri liquid-glass layer-rule in ${drizzle_kdl} and included in ${config_kdl}"
-            fi
+        if grep -q 'namespace="drizzle-liquid"' "${config_kdl}"; then
+            rm -f "${tmp_kdl}"
+            echo "lniri drizzle-liquid layer-rule already present in ${config_kdl}"
+            return 0
+        fi
+        cp "${config_kdl}" "${config_kdl}.drizzle.bak"
+        printf '\n' >> "${config_kdl}"
+        cat "${tmp_kdl}" >> "${config_kdl}"
+        rm -f "${tmp_kdl}"
+        if ! lniri validate -c "${config_kdl}" >/dev/null 2>&1; then
+            mv "${config_kdl}.drizzle.bak" "${config_kdl}"
+            echo "Warning: could not validate ${config_kdl} after adding drizzle-liquid rule; restored backup."
         else
-            echo "lniri drizzle.kdl already referenced in ${config_kdl}"
+            rm -f "${config_kdl}.drizzle.bak"
+            echo "Added drizzle-liquid layer-rule directly to ${config_kdl}"
         fi
     else
-        printf 'include "drizzle.kdl"\n' > "${config_kdl}"
-        echo "Created ${config_kdl} including ${drizzle_kdl}"
+        mv "${tmp_kdl}" "${config_kdl}"
+        echo "Created ${config_kdl} with drizzle-liquid layer-rule"
     fi
 }
 

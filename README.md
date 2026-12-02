@@ -56,9 +56,9 @@ Both modes install `drizzle` to `~/.local/bin/drizzle` and enable `drizzle.servi
 
 ## Lniri Integration
 
-When `lniri` is installed (verified via `lniri validate`), `install.sh` generates `drizzle.kdl` in your active config directory (`~/.config/lniri/` or `~/.config/niri/`) using Lniri's `mode "liquid"` `layer-rule` and includes it in `config.kdl`. If `lniri` is not detected, the installer warns that true compositor liquid glass requires `lniri`.
+When `lniri` is installed (verified via `lniri validate`), `install.sh` adds the `drizzle-liquid` `layer-rule` directly to `~/.config/lniri/config.kdl` (or `$LNIRI_CONFIG` if set) without modifying `~/.config/niri/config.kdl`. If `lniri` is not detected, the installer warns that true compositor liquid glass requires `lniri`.
 
-If you want to add or customize the dock rule manually in `~/.config/niri/config.kdl` or `~/.config/lniri/config.kdl` for `drizzle liquid`:
+If you want to add or customize the dock rule manually in `~/.config/lniri/config.kdl` for `drizzle liquid`:
 
 ```kdl
 layer-rule {
