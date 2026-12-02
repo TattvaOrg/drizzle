@@ -108,6 +108,13 @@ impl DockState {
             animating: true,
         };
         state.rebuild_items();
+        state.tick();
+        if state.config.theme.is_compositor_glass() {
+            let (w, h) = state.desired_surface_size();
+            state.surface_width = w as f32;
+            state.surface_height = h as f32;
+            state.tick();
+        }
         state
     }
 
@@ -308,13 +315,36 @@ impl DockState {
         }
     }
 
+    pub fn exact_pill_length(&self) -> f32 {
+        if self.items.is_empty() {
+            return 80.0;
+        }
+        let mut total = PILL_PAD_MAIN * 2.0;
+        let mut saw_open = false;
+        let mut has_div = false;
+        let n = self.items.len();
+        for (i, item) in self.items.iter().enumerate() {
+            if !item.window_ids.is_empty() {
+                saw_open = true;
+            } else if saw_open && !has_div {
+                has_div = true;
+                total += DIVIDER_GAP;
+            }
+            total += self.config.icon_size;
+            if i + 1 < n {
+                total += self.config.icon_spacing;
+            }
+        }
+        total
+    }
+
     /// Computes the ideal LayerSurface `(width, height)` for the current mode.
-    /// In compositor-glass mode (`Liquid` / `Transparent`), the surface tightly hugs the pill
-    /// so `lniri`'s `layer-rule` wraps the exact dock capsule.
+    /// In compositor-glass mode (`Liquid`), the surface tightly hugs the pill
+    /// so `lniri`'s `layer-rule` wraps the exact dock capsule without resizing every frame.
     pub fn desired_surface_size(&self) -> (u32, u32) {
         let vertical = self.config.position.is_vertical();
         if self.config.theme.is_compositor_glass() {
-            let pill_len = self.pill_length_smoothed.max(80.0).ceil() as u32;
+            let pill_len = self.exact_pill_length().ceil() as u32;
             let pill_cross = (self.config.icon_size + PILL_PAD_CROSS * 2.0).ceil() as u32;
             if vertical {
                 (pill_cross.max(48), pill_len.max(64))

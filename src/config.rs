@@ -81,7 +81,7 @@ impl ThemePreset {
     }
 
     pub fn is_compositor_glass(self) -> bool {
-        matches!(self, ThemePreset::Liquid | ThemePreset::Transparent)
+        matches!(self, ThemePreset::Liquid)
     }
 }
 
