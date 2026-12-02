@@ -58,14 +58,25 @@ download_file() {
 }
 
 configure_lniri() {
-    local niri_dir="${HOME}/.config/niri"
-    local drizzle_kdl="${niri_dir}/drizzle.kdl"
-    local config_kdl="${niri_dir}/config.kdl"
-
     if ! command -v lniri >/dev/null 2>&1; then
         echo "lniri is not detected - true liquid glass will not be supported without lniri"
         return 0
     fi
+
+    local config_kdl=""
+    if [[ -n "${LNIRI_CONFIG:-}" && -f "${LNIRI_CONFIG}" ]]; then
+        config_kdl="${LNIRI_CONFIG}"
+    elif [[ -n "${NIRI_CONFIG:-}" && -f "${NIRI_CONFIG}" ]]; then
+        config_kdl="${NIRI_CONFIG}"
+    elif [[ -f "${HOME}/.config/lniri/config.kdl" ]]; then
+        config_kdl="${HOME}/.config/lniri/config.kdl"
+    else
+        config_kdl="${HOME}/.config/niri/config.kdl"
+    fi
+
+    local niri_dir
+    niri_dir="$(dirname "${config_kdl}")"
+    local drizzle_kdl="${niri_dir}/drizzle.kdl"
 
     mkdir -p "${niri_dir}"
     cat << 'EOF' > "${drizzle_kdl}"
@@ -76,14 +87,20 @@ layer-rule {
         blur false
         xray true
         liquid-glass {
-            mode "kwin-glass"
-            refraction-strength 2.5
-            power-factor 2.5
-            refraction-bevel-intensity 8.0
-            refraction-offset-strength 6.0
-            edge-thickness 0.15
-            fringing 0.25
+            mode "liquid"
+            liquidity 0.8
+            refraction-strength 4.0
+            power-factor 3.5
+            refraction-power 1.5
             glow-weight 0.0
+            edge-lighting 0.5
+            saturation 1.1
+            vibrancy 0.35
+            adaptive-dim 0.0
+            adaptive-boost 0.0
+            physical-refraction 0.0
+            lens-distortion 0.2
+            fringing 0.4
         }
     }
 }
@@ -101,7 +118,7 @@ EOF
             printf '\ninclude "drizzle.kdl"\n' >> "${config_kdl}"
             if ! lniri validate -c "${config_kdl}" >/dev/null 2>&1; then
                 mv "${config_kdl}.drizzle.bak" "${config_kdl}"
-                echo "Warning: could not validate config.kdl after adding include \"drizzle.kdl\"; restored backup."
+                echo "Warning: could not validate ${config_kdl} after adding include \"drizzle.kdl\"; restored backup."
             else
                 rm -f "${config_kdl}.drizzle.bak"
                 echo "Configured lniri liquid-glass layer-rule in ${drizzle_kdl} and included in ${config_kdl}"

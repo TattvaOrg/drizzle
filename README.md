@@ -54,6 +54,10 @@ Both modes install `drizzle` to `~/.local/bin/drizzle` and enable `drizzle.servi
 - `libEGL` / OpenGL ES drivers (Mesa)
 - `cargo` and `rustc` (only needed if compiling from source with `--local` or fallback `--main`)
 
+## Lniri Integration
+
+When `lniri` is installed (verified via `lniri validate`), `install.sh` generates `drizzle.kdl` in your active config directory (`~/.config/lniri/` or `~/.config/niri/`) using Lniri's `mode "liquid"` `layer-rule` and includes it in `config.kdl`. If `lniri` is not detected, the installer warns that true compositor liquid glass requires `lniri`.
+
 ## CI and Releases
 
 - **Path-filtered CI** (`.github/workflows/ci.yml`): Runs on pull requests and pushes to `main` only when Rust files (`src/**`, `Cargo.toml`, `Cargo.lock`) change. Documentation-only (`.md`) changes do not trigger Rust compilation.
