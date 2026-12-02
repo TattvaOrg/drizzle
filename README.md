@@ -1,4 +1,12 @@
+<div align=center>
+
 # drizzle
+
+<img width="300"  alt="drizzle-liquid" src="https://github.com/user-attachments/assets/28d848e3-66fc-4f63-a4d7-c8667e0c1006" />  <br>
+<img width="300"  alt="drizzle" src="https://github.com/user-attachments/assets/c96aa450-bd92-4361-b2d0-0c90fb7722a5" /> 
+<img width="300"  alt="drizzle-dark" src="https://github.com/user-attachments/assets/884b38fc-866d-48b5-b352-b46da4098de4" />
+
+</div>
 
 A lightweight, low-RAM, macOS-inspired Liquid Glass dock for Wayland, built in Rust with native `niri` IPC and OpenGL ES shaders.
 
