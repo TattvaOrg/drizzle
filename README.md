@@ -54,6 +54,41 @@ Both modes install `drizzle` to `~/.local/bin/drizzle` and enable `drizzle.servi
 - `libEGL` / OpenGL ES drivers (Mesa)
 - `cargo` and `rustc` (only needed if compiling from source with `--local` or fallback `--main`)
 
+## Lniri Integration
+
+When `lniri` is installed (verified via `lniri validate`), `install.sh` generates `drizzle.kdl` in your active config directory (`~/.config/lniri/` or `~/.config/niri/`) using Lniri's `mode "liquid"` `layer-rule` and includes it in `config.kdl`. If `lniri` is not detected, the installer warns that true compositor liquid glass requires `lniri`.
+
+If you want to add or customize the dock rule manually in `~/.config/niri/config.kdl` or `~/.config/lniri/config.kdl` for `drizzle liquid`:
+
+```kdl
+layer-rule {
+    match namespace="drizzle-dock"
+    geometry-corner-radius 24
+    background-effect {
+        blur false
+        xray true
+        liquid-glass {
+            mode "liquid"
+            liquidity 0.8
+            refraction-strength 4.0
+            power-factor 3.5
+            refraction-power 1.5
+            glow-weight 0.0
+            edge-lighting 0.5
+            saturation 1.1
+            vibrancy 0.35
+            adaptive-dim 0.0
+            adaptive-boost 0.0
+            physical-refraction 0.0
+            lens-distortion 0.2
+            fringing 0.4
+        }
+    }
+}
+```
+
+Then run `drizzle liquid` (and reload `lniri` if needed). Because `drizzle liquid` sizes the `drizzle-dock` layer surface tightly to the pill, Lniri's `layer-rule` applies the optical liquid-glass shader to the exact dock capsule.
+
 ## CI and Releases
 
 - **Path-filtered CI** (`.github/workflows/ci.yml`): Runs on pull requests and pushes to `main` only when Rust files (`src/**`, `Cargo.toml`, `Cargo.lock`) change. Documentation-only (`.md`) changes do not trigger Rust compilation.
