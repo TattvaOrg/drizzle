@@ -81,7 +81,7 @@ configure_lniri() {
     mkdir -p "${niri_dir}"
     cat << 'EOF' > "${drizzle_kdl}"
 layer-rule {
-    match namespace="drizzle-dock"
+    match namespace="drizzle-liquid"
     geometry-corner-radius 24
     background-effect {
         blur false

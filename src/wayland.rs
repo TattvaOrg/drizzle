@@ -133,6 +133,14 @@ impl EglContext {
     }
 }
 
+fn layer_namespace(theme: ThemePreset) -> &'static str {
+    if theme.is_compositor_glass() {
+        "drizzle-liquid"
+    } else {
+        "drizzle-dock"
+    }
+}
+
 struct BackdropCapture {
     pool: SlotPool,
     buffer: Option<ShmBuffer>,
@@ -144,10 +152,12 @@ struct BackdropCapture {
 }
 
 struct App {
+    conn: Connection,
     registry_state: RegistryState,
     seat_state: SeatState,
     output_state: OutputState,
     compositor_state: CompositorState,
+    layer_shell: LayerShell,
     shm: Shm,
     screencopy: Option<ZwlrScreencopyManagerV1>,
     backdrop: Option<BackdropCapture>,
@@ -155,6 +165,7 @@ struct App {
     last_capture: Instant,
 
     layer: LayerSurface,
+    current_namespace: &'static str,
     pointer: Option<wl_pointer::WlPointer>,
 
     egl: Option<EglContext>,
@@ -171,6 +182,53 @@ struct App {
 }
 
 impl App {
+    fn recreate_layer_if_needed(&mut self, qh: &QueueHandle<Self>) {
+        let desired_ns = layer_namespace(self.dock.config.theme);
+        if desired_ns == self.current_namespace {
+            return;
+        }
+        self.current_namespace = desired_ns;
+        self.renderer = None;
+        self.egl = None;
+        self.configured = false;
+        self.frame_pending = false;
+        self.last_input_rect = (0, 0, 0, 0);
+
+        let pos = self.dock.config.position;
+        let (w, h) = self.dock.desired_surface_size();
+        let margin = self.dock.desired_edge_margin();
+        let anchor = match pos {
+            DockPosition::Bottom => Anchor::BOTTOM,
+            DockPosition::Top => Anchor::TOP,
+            DockPosition::Left => Anchor::LEFT,
+            DockPosition::Right => Anchor::RIGHT,
+        };
+
+        let surface = self.compositor_state.create_surface(qh);
+        let layer = self.layer_shell.create_layer_surface(
+            qh,
+            surface,
+            Layer::Overlay,
+            Some(desired_ns),
+            None,
+        );
+        layer.set_anchor(anchor);
+        layer.set_size(w, h);
+        match pos {
+            DockPosition::Bottom => layer.set_margin(0, 0, margin, 0),
+            DockPosition::Top => layer.set_margin(margin, 0, 0, 0),
+            DockPosition::Left => layer.set_margin(0, 0, 0, margin),
+            DockPosition::Right => layer.set_margin(0, margin, 0, 0),
+        }
+        layer.set_exclusive_zone(-1);
+        layer.set_keyboard_interactivity(KeyboardInteractivity::None);
+        layer.commit();
+
+        self.layer = layer;
+        self.last_layout = (pos, w, h, margin);
+        self.need_redraw = true;
+    }
+
     fn apply_layer_layout(&mut self) {
         let pos = self.dock.config.position;
         let (w, h) = self.dock.desired_surface_size();
@@ -417,12 +475,13 @@ pub fn run_daemon() -> Result<(), String> {
         DockPosition::Right => Anchor::RIGHT,
     };
 
+    let init_ns = layer_namespace(dock.config.theme);
     let surface = compositor_state.create_surface(&qh);
     let layer = layer_shell.create_layer_surface(
         &qh,
         surface,
         Layer::Overlay,
-        Some("drizzle-dock"),
+        Some(init_ns),
         None,
     );
     layer.set_anchor(init_anchor);
@@ -444,16 +503,19 @@ pub fn run_daemon() -> Result<(), String> {
     niri::start_event_stream(niri_tx);
 
     let mut app = App {
+        conn: conn.clone(),
         registry_state,
         seat_state,
         output_state,
         compositor_state,
+        layer_shell,
         shm,
         screencopy,
         backdrop: None,
         capture_in_flight: false,
         last_capture: Instant::now() - Duration::from_secs(10),
         layer,
+        current_namespace: init_ns,
         pointer: None,
         egl: None,
         renderer: None,
@@ -492,6 +554,7 @@ pub fn run_daemon() -> Result<(), String> {
         }
         while let Ok((cmd, stream)) = ipc_rx.try_recv() {
             app.handle_ipc(cmd, stream);
+            app.recreate_layer_if_needed(&qh);
         }
 
         if app.should_quit {
@@ -501,7 +564,7 @@ pub fn run_daemon() -> Result<(), String> {
         if app.configured && app.egl.is_none() {
             let w = app.dock.surface_width as i32;
             let h = app.dock.surface_height as i32;
-            let egl = EglContext::new(&conn, app.layer.wl_surface(), w, h)?;
+            let egl = EglContext::new(&app.conn, app.layer.wl_surface(), w, h)?;
             let gl = unsafe {
                 glow::Context::from_loader_function(|s| egl.get_proc_address(s))
             };
@@ -601,8 +664,10 @@ impl OutputHandler for App {
 }
 
 impl LayerShellHandler for App {
-    fn closed(&mut self, _conn: &Connection, _qh: &QueueHandle<Self>, _layer: &LayerSurface) {
-        self.should_quit = true;
+    fn closed(&mut self, _conn: &Connection, _qh: &QueueHandle<Self>, layer: &LayerSurface) {
+        if layer == &self.layer {
+            self.should_quit = true;
+        }
     }
 
     fn configure(

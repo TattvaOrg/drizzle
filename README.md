@@ -62,7 +62,7 @@ If you want to add or customize the dock rule manually in `~/.config/niri/config
 
 ```kdl
 layer-rule {
-    match namespace="drizzle-dock"
+    match namespace="drizzle-liquid"
     geometry-corner-radius 24
     background-effect {
         blur false
@@ -87,7 +87,7 @@ layer-rule {
 }
 ```
 
-Then run `drizzle liquid` (and reload `lniri` if needed). Because `drizzle liquid` sizes the `drizzle-dock` layer surface tightly to the pill, Lniri's `layer-rule` applies the optical liquid-glass shader to the exact dock capsule.
+Then run `drizzle liquid` (and reload `lniri` if needed). Because `drizzle liquid` uses the dedicated `drizzle-liquid` namespace sized tightly to the dock pill, Lniri's `layer-rule` applies only to `drizzle liquid` and never affects other themes (`drizzle dark`, `drizzle blur`, `drizzle transparent`, etc.).
 
 ## CI and Releases
 
