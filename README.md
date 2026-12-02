@@ -104,7 +104,28 @@ Then run `drizzle liquid` (and reload `lniri` if needed). Because `drizzle liqui
 - **Dev builds on `main`**: Merging or pushing Rust changes to `main` automatically compiles the release binary and updates the `dev-main` pre-release.
 - **Release builds** (`.github/workflows/release.yml`): Publishing a new GitHub Release automatically compiles `drizzle-linux-x86_64` and attaches it with `SHA256SUMS.txt` and `drizzle.service` to the release.
 
-## CLI Usage
+## Usage: Settings App or CLI
+
+You can manage `drizzle` either visually with the **Drizzle Settings** app or directly from your terminal with the `drizzle` CLI — both update the running dock live.
+
+### Option 1: Drizzle Settings App (GUI)
+
+Open **Drizzle Settings** directly from your application launcher, or run:
+
+```bash
+drizzle gui
+# or
+drizzle settings
+```
+
+The Settings app adapts automatically to your system Light and Dark theme and organizes every option into four panes:
+
+- **Appearance**: Switch between all 7 themes (`Liquid`, `Liquid Glass Light`, `Liquid Glass Dark`, `Frosted Blur`, `Transparent`, `Total Dark`, `Total Light`) and toggle the 1px glass border for `Transparent`.
+- **Layout**: Anchor the dock to `Bottom`, `Top`, `Left`, or `Right`, and choose `Always Show`, `Smart Hide`, or `Auto Hide`.
+- **Motion**: Adjust base icon size, hover magnification scale, launch bounce, and animation speed.
+- **System**: Start, stop, or restart the dock daemon, toggle autostart on login, and pin or unpin applications.
+
+### Option 2: CLI Commands
 
 ```text
 drizzle -h                       Show help and all commands
