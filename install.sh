@@ -73,25 +73,32 @@ configure_lniri() {
 // drizzle-liquid dock rule
 layer-rule {
     match namespace="drizzle-liquid"
-    geometry-corner-radius 24
+    geometry-corner-radius 48
+    shadow {
+        on
+        softness 24
+        spread 2
+        offset x=0 y=6
+        color "#00000044"
+    }
     background-effect {
-        blur false
+        blur true
         xray true
         liquid-glass {
-            mode "liquid"
-            liquidity 0.8
-            refraction-strength 4.0
-            power-factor 3.5
-            refraction-power 1.5
-            glow-weight 0.0
-            edge-lighting 0.5
-            saturation 1.1
-            vibrancy 0.35
+            mode "kwin-glass"
+            refraction-strength 3.8
+            power-factor 3.2
+            refraction-bevel-intensity 10.0
+            refraction-offset-strength 9.0
+            edge-thickness 0.22
+            oklab-saturation 1.0
+            fringing 0.20
+            glow-weight 0.28
+            edge-lighting 0.35
+            saturation 1.15
+            vibrancy 0.25
             adaptive-dim 0.0
             adaptive-boost 0.0
-            physical-refraction 0.0
-            lens-distortion 0.2
-            fringing 0.4
         }
     }
 }
