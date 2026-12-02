@@ -9,7 +9,7 @@ use gtk4::gdk;
 use gtk4::glib;
 use gtk4::Orientation;
 use libadwaita as adw;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use tiny_skia::{Pixmap, Transform};
 
@@ -19,9 +19,11 @@ const SVG_APPEARANCE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox
 const SVG_LAYOUT: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><rect x="7" y="15" width="10" height="2.5" rx="1.25" fill="#000000" stroke="none"/></svg>"##;
 const SVG_MOTION: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17c3-7 5-10 8-10s5 3 8 10"/><circle cx="12" cy="7" r="2" fill="#000000" stroke="none"/></svg>"##;
 const SVG_SYSTEM: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M4.93 4.93l2.12 2.12m9.9 9.9l2.12 2.12M2 12h3m14 0h3M4.93 19.07l2.12-2.12m9.9-9.9l2.12-2.12"/></svg>"##;
+const SVG_PENCIL: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>"##;
+const SVG_TRASH: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg>"##;
+const SVG_REMOVE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>"##;
+const SVG_ADD: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>"##;
 const SVG_APP_ICON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="d" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#1e293b"/><stop offset="100%" stop-color="#0f172a"/></linearGradient></defs><rect x="4" y="4" width="56" height="56" rx="15" fill="url(#d)" stroke="#ffffff" stroke-opacity="0.16" stroke-width="1.5"/><rect x="11" y="38" width="42" height="14" rx="7" fill="#ffffff" fill-opacity="0.18" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1.2"/><rect x="17" y="41.5" width="7" height="7" rx="2.2" fill="#ffffff" fill-opacity="0.92"/><rect x="28.5" y="40.5" width="7" height="8" rx="2.2" fill="#60a5fa"/><rect x="40" y="41.5" width="7" height="7" rx="2.2" fill="#ffffff" fill-opacity="0.92"/></svg>"##;
-const SVG_REMOVE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>"#;
-const SVG_ADD: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>"#;
 
 fn theme_preview_svg(preset: ThemePreset) -> &'static str {
     match preset {
@@ -37,14 +39,19 @@ fn theme_preview_svg(preset: ThemePreset) -> &'static str {
 
 fn position_svg(pos: DockPosition) -> &'static str {
     match pos {
-        DockPosition::Bottom => r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 26" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="2" width="32" height="22" rx="4"/><rect x="9" y="18" width="18" height="3" rx="1.5" fill="currentColor" stroke="none"/></svg>"#,
-        DockPosition::Top => r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 26" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="2" width="32" height="22" rx="4"/><rect x="9" y="5" width="18" height="3" rx="1.5" fill="currentColor" stroke="none"/></svg>"#,
-        DockPosition::Left => r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 26" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="2" width="32" height="22" rx="4"/><rect x="5" y="6" width="3" height="14" rx="1.5" fill="currentColor" stroke="none"/></svg>"#,
-        DockPosition::Right => r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 26" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="2" width="32" height="22" rx="4"/><rect x="28" y="6" width="3" height="14" rx="1.5" fill="currentColor" stroke="none"/></svg>"#,
+        DockPosition::Bottom => r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 26" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="2" width="32" height="22" rx="4"/><rect x="9" y="18" width="18" height="3" rx="1.5" fill="currentColor" stroke="none"/></svg>"##,
+        DockPosition::Top => r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 26" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="2" width="32" height="22" rx="4"/><rect x="9" y="5" width="18" height="3" rx="1.5" fill="currentColor" stroke="none"/></svg>"##,
+        DockPosition::Left => r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 26" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="2" width="32" height="22" rx="4"/><rect x="5" y="6" width="3" height="14" rx="1.5" fill="currentColor" stroke="none"/></svg>"##,
+        DockPosition::Right => r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 26" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="2" width="32" height="22" rx="4"/><rect x="28" y="6" width="3" height="14" rx="1.5" fill="currentColor" stroke="none"/></svg>"##,
     }
 }
 
-fn svg_to_paintable(svg_str: &str, width: u32, height: u32, tint_rgba: Option<[u8; 4]>) -> gdk::MemoryTexture {
+fn svg_to_paintable(
+    svg_str: &str,
+    width: u32,
+    height: u32,
+    tint_rgba: Option<[u8; 4]>,
+) -> gdk::MemoryTexture {
     let mut svg = svg_str.to_string();
     if let Some([r, g, b, _]) = tint_rgba {
         let hex = format!("#{r:02x}{g:02x}{b:02x}");
@@ -86,12 +93,8 @@ fn svg_image(svg: &str, width: u32, height: u32, tint: Option<[u8; 4]>) -> gtk4:
     img
 }
 
-fn is_system_dark() -> bool {
-    adw::StyleManager::default().is_dark()
-}
-
 fn adaptive_tint() -> [u8; 4] {
-    if is_system_dark() {
+    if adw::StyleManager::default().is_dark() {
         [235, 238, 245, 255]
     } else {
         [38, 42, 52, 255]
@@ -123,7 +126,6 @@ pub fn run_gui() -> Result<(), String> {
     let app = adw::Application::builder().application_id(APP_ID).build();
 
     app.connect_activate(|app| {
-        // Respect system Light / Dark mode automatically (Apple HIG Dark Mode guideline)
         adw::StyleManager::default().set_color_scheme(adw::ColorScheme::Default);
         register_custom_icons();
         build_ui(app);
@@ -133,8 +135,35 @@ pub fn run_gui() -> Result<(), String> {
     Ok(())
 }
 
-fn send_ipc_or_toast(toast_overlay: &adw::ToastOverlay, cmd: &IpcCommand, fallback: &str) {
-    match ipc::send_command(cmd) {
+fn ensure_bars_populated(cfg: &mut Config) {
+    if cfg.bars.is_empty() {
+        cfg.bars.push(cfg.primary_as_bar());
+    }
+}
+
+fn sync_primary_from_bar0(cfg: &mut Config) {
+    if let Some(b0) = cfg.bars.first() {
+        cfg.theme = b0.theme;
+        cfg.position = b0.position;
+        cfg.visibility = b0.visibility;
+        cfg.window_grouping = b0.window_grouping;
+        cfg.badge_color = b0.badge_color.clone();
+        cfg.transparent_border = b0.transparent_border;
+        cfg.bar_filter = b0.filter;
+        cfg.icon_size = b0.icon_size;
+        cfg.magnification_enabled = b0.magnification_enabled;
+        cfg.magnification_scale = b0.magnification_scale;
+        cfg.magnification_radius = b0.magnification_radius;
+        cfg.bounce_enabled = b0.bounce_enabled;
+        cfg.animation_speed = b0.animation_speed;
+        cfg.bottom_margin = b0.bottom_margin;
+        cfg.icon_spacing = b0.icon_spacing;
+        cfg.pinned_apps = b0.pinned_apps.clone();
+    }
+}
+
+fn send_reload_or_toast(toast_overlay: &adw::ToastOverlay, fallback: &str) {
+    match ipc::send_command(&IpcCommand::Reload) {
         Ok(resp) => {
             if !resp.ok {
                 toast_overlay.add_toast(adw::Toast::new(&resp.message));
@@ -146,20 +175,47 @@ fn send_ipc_or_toast(toast_overlay: &adw::ToastOverlay, cmd: &IpcCommand, fallba
     }
 }
 
+fn mutate_selected_bar<F>(
+    cfg: &Rc<RefCell<Config>>,
+    selected_idx: &Rc<Cell<usize>>,
+    toast_overlay: &adw::ToastOverlay,
+    fallback: &str,
+    f: F,
+) where
+    F: FnOnce(&mut BarConfig),
+{
+    let mut c = cfg.borrow_mut();
+    ensure_bars_populated(&mut c);
+    let idx = selected_idx.get().min(c.bars.len().saturating_sub(1));
+    if let Some(bar) = c.bars.get_mut(idx) {
+        f(bar);
+    }
+    sync_primary_from_bar0(&mut c);
+    let _ = c.save();
+    drop(c);
+    send_reload_or_toast(toast_overlay, fallback);
+}
+
 fn build_ui(app: &adw::Application) {
-    let cfg = Rc::new(RefCell::new(Config::load()));
+    let mut initial_cfg = Config::load();
+    ensure_bars_populated(&mut initial_cfg);
+    let cfg = Rc::new(RefCell::new(initial_cfg));
+    let selected_bar = Rc::new(Cell::new(0usize));
+    let updating = Rc::new(Cell::new(false));
     let toast_overlay = adw::ToastOverlay::new();
 
-    let stack = adw::ViewStack::new();
+    let stack = gtk4::Stack::new();
+    stack.set_transition_type(gtk4::StackTransitionType::Crossfade);
     stack.set_vexpand(true);
+    stack.set_hexpand(true);
 
     // ------------------------------------------------------------------
-    // Pane 1: Appearance
+    // Pane 1: Appearance (scoped to selected bar)
     // ------------------------------------------------------------------
     let appearance_page = adw::PreferencesPage::new();
     let theme_group = adw::PreferencesGroup::builder()
-        .title("Dock Material & Theme")
-        .description("Changes apply immediately to the running dock.")
+        .title("Theme & Material")
+        .description("Applies to the selected bar.")
         .build();
 
     let themes = [
@@ -172,55 +228,42 @@ fn build_ui(app: &adw::Application) {
         (ThemePreset::TotalLight, "Total Light", "Crisp solid alabaster light dock"),
     ];
 
-    let mut first_radio: Option<gtk4::CheckButton> = None;
+    let mut theme_radios: Vec<(ThemePreset, gtk4::CheckButton)> = Vec::new();
+    let mut first_theme_radio: Option<gtk4::CheckButton> = None;
     for (preset, title, subtitle) in themes {
         let row = adw::ActionRow::builder()
             .title(title)
             .subtitle(subtitle)
             .activatable(true)
             .build();
-
         let preview = svg_image(theme_preview_svg(preset), 48, 28, None);
         preview.set_pixel_size(44);
         row.add_prefix(&preview);
 
         let radio = gtk4::CheckButton::new();
-        if let Some(ref group_head) = first_radio {
-            radio.set_group(Some(group_head));
+        if let Some(ref head) = first_theme_radio {
+            radio.set_group(Some(head));
         } else {
-            first_radio = Some(radio.clone());
+            first_theme_radio = Some(radio.clone());
         }
-        radio.set_active(cfg.borrow().theme == preset);
         radio.set_valign(gtk4::Align::Center);
         row.add_suffix(&radio);
         row.set_activatable_widget(Some(&radio));
 
         let cfg_c = cfg.clone();
+        let sel_c = selected_bar.clone();
+        let upd_c = updating.clone();
         let toast_c = toast_overlay.clone();
         radio.connect_toggled(move |btn| {
-            if !btn.is_active() {
+            if upd_c.get() || !btn.is_active() {
                 return;
             }
-            let mut c = cfg_c.borrow_mut();
-            c.theme = preset;
-            let _ = c.save();
-            let border = c.transparent_border;
-            drop(c);
-            if preset == ThemePreset::Transparent {
-                send_ipc_or_toast(
-                    &toast_c,
-                    &IpcCommand::SetTransparent { border },
-                    "Saved theme (start dock to preview)",
-                );
-            } else {
-                send_ipc_or_toast(
-                    &toast_c,
-                    &IpcCommand::SetTheme { theme: preset },
-                    "Saved theme (start dock to preview)",
-                );
-            }
+            mutate_selected_bar(&cfg_c, &sel_c, &toast_c, "Saved theme", |b| {
+                b.theme = preset;
+            });
         });
 
+        theme_radios.push((preset, radio));
         theme_group.add(&row);
     }
 
@@ -229,27 +272,21 @@ fn build_ui(app: &adw::Application) {
         .build();
     let border_row = adw::SwitchRow::builder()
         .title("Show 1px Glass Border")
-        .subtitle("Applies when using the Transparent theme")
-        .active(cfg.borrow().transparent_border)
+        .subtitle("Applies when the selected bar uses the Transparent theme")
         .build();
     {
         let cfg_c = cfg.clone();
+        let sel_c = selected_bar.clone();
+        let upd_c = updating.clone();
         let toast_c = toast_overlay.clone();
         border_row.connect_active_notify(move |sw| {
-            let border = sw.is_active();
-            let mut c = cfg_c.borrow_mut();
-            c.transparent_border = border;
-            if c.theme == ThemePreset::Transparent {
-                let _ = c.save();
-                drop(c);
-                send_ipc_or_toast(
-                    &toast_c,
-                    &IpcCommand::SetTransparent { border },
-                    "Saved border option",
-                );
-            } else {
-                let _ = c.save();
+            if upd_c.get() {
+                return;
             }
+            let border = sw.is_active();
+            mutate_selected_bar(&cfg_c, &sel_c, &toast_c, "Saved border option", |b| {
+                b.transparent_border = border;
+            });
         });
     }
     border_group.add(&border_row);
@@ -258,21 +295,65 @@ fn build_ui(app: &adw::Application) {
     appearance_page.add(&border_group);
 
     // ------------------------------------------------------------------
-    // Pane 2: Layout (Position & Visibility)
+    // Pane 2: Layout (Filter, Position, Visibility, Multi-Window)
     // ------------------------------------------------------------------
     let layout_page = adw::PreferencesPage::new();
+
+    let filter_group = adw::PreferencesGroup::builder()
+        .title("Bar Content Filter")
+        .description("Choose which applications appear on the selected bar.")
+        .build();
+    let filters = [
+        (BarFilter::All, "All Apps", "Show both open and pinned apps"),
+        (BarFilter::PinnedOnly, "Pinned Only", "Show only apps pinned to this bar"),
+        (BarFilter::OpenOnly, "Open Apps Only", "Show only currently running temporary apps"),
+        (BarFilter::WorkspaceFocused, "Active Workspace Only", "Show only apps open on the focused workspace"),
+    ];
+    let mut filter_radios: Vec<(BarFilter, gtk4::CheckButton)> = Vec::new();
+    let mut first_filter_radio: Option<gtk4::CheckButton> = None;
+    for (fmode, title, subtitle) in filters {
+        let row = adw::ActionRow::builder()
+            .title(title)
+            .subtitle(subtitle)
+            .activatable(true)
+            .build();
+        let radio = gtk4::CheckButton::new();
+        if let Some(ref head) = first_filter_radio {
+            radio.set_group(Some(head));
+        } else {
+            first_filter_radio = Some(radio.clone());
+        }
+        radio.set_valign(gtk4::Align::Center);
+        row.add_suffix(&radio);
+        row.set_activatable_widget(Some(&radio));
+
+        let cfg_c = cfg.clone();
+        let sel_c = selected_bar.clone();
+        let upd_c = updating.clone();
+        let toast_c = toast_overlay.clone();
+        radio.connect_toggled(move |btn| {
+            if upd_c.get() || !btn.is_active() {
+                return;
+            }
+            mutate_selected_bar(&cfg_c, &sel_c, &toast_c, "Saved content filter", |b| {
+                b.filter = fmode;
+            });
+        });
+
+        filter_radios.push((fmode, radio));
+        filter_group.add(&row);
+    }
+
     let pos_group = adw::PreferencesGroup::builder()
         .title("Screen Position")
-        .description("Choose which screen edge hosts the dock.")
         .build();
-
     let positions = [
-        (DockPosition::Bottom, "Bottom", "Horizontal dock centered at the bottom edge"),
-        (DockPosition::Top, "Top", "Horizontal dock centered at the top edge"),
-        (DockPosition::Left, "Left", "Vertical dock centered on the left edge"),
-        (DockPosition::Right, "Right", "Vertical dock centered on the right edge"),
+        (DockPosition::Bottom, "Bottom", "Horizontal bar centered at the bottom edge"),
+        (DockPosition::Top, "Top", "Horizontal bar centered at the top edge"),
+        (DockPosition::Left, "Left", "Vertical bar centered on the left edge"),
+        (DockPosition::Right, "Right", "Vertical bar centered on the right edge"),
     ];
-
+    let mut pos_radios: Vec<(DockPosition, gtk4::CheckButton)> = Vec::new();
     let mut first_pos_radio: Option<gtk4::CheckButton> = None;
     for (pos, title, subtitle) in positions {
         let row = adw::ActionRow::builder()
@@ -290,27 +371,24 @@ fn build_ui(app: &adw::Application) {
         } else {
             first_pos_radio = Some(radio.clone());
         }
-        radio.set_active(cfg.borrow().position == pos);
         radio.set_valign(gtk4::Align::Center);
         row.add_suffix(&radio);
         row.set_activatable_widget(Some(&radio));
 
         let cfg_c = cfg.clone();
+        let sel_c = selected_bar.clone();
+        let upd_c = updating.clone();
         let toast_c = toast_overlay.clone();
         radio.connect_toggled(move |btn| {
-            if !btn.is_active() {
+            if upd_c.get() || !btn.is_active() {
                 return;
             }
-            let mut c = cfg_c.borrow_mut();
-            c.position = pos;
-            let _ = c.save();
-            drop(c);
-            send_ipc_or_toast(
-                &toast_c,
-                &IpcCommand::SetPosition { position: pos },
-                "Saved position",
-            );
+            mutate_selected_bar(&cfg_c, &sel_c, &toast_c, "Saved position", |b| {
+                b.position = pos;
+            });
         });
+
+        pos_radios.push((pos, radio));
         pos_group.add(&row);
     }
 
@@ -318,10 +396,11 @@ fn build_ui(app: &adw::Application) {
         .title("Visibility Mode")
         .build();
     let vis_modes = [
-        (VisibilityMode::AlwaysShow, "Always Show", "Keep the dock visible at all times"),
+        (VisibilityMode::AlwaysShow, "Always Show", "Keep this bar visible at all times"),
         (VisibilityMode::SmartHide, "Smart Hide", "Hide automatically when a window occupies the active workspace"),
         (VisibilityMode::AutoHide, "Auto Hide", "Slide out of view and reveal on screen-edge hover"),
     ];
+    let mut vis_radios: Vec<(VisibilityMode, gtk4::CheckButton)> = Vec::new();
     let mut first_vis_radio: Option<gtk4::CheckButton> = None;
     for (mode, title, subtitle) in vis_modes {
         let row = adw::ActionRow::builder()
@@ -335,47 +414,35 @@ fn build_ui(app: &adw::Application) {
         } else {
             first_vis_radio = Some(radio.clone());
         }
-        radio.set_active(cfg.borrow().visibility == mode);
         radio.set_valign(gtk4::Align::Center);
         row.add_suffix(&radio);
         row.set_activatable_widget(Some(&radio));
 
         let cfg_c = cfg.clone();
+        let sel_c = selected_bar.clone();
+        let upd_c = updating.clone();
         let toast_c = toast_overlay.clone();
         radio.connect_toggled(move |btn| {
-            if !btn.is_active() {
+            if upd_c.get() || !btn.is_active() {
                 return;
             }
-            let mut c = cfg_c.borrow_mut();
-            c.visibility = mode;
-            let _ = c.save();
-            drop(c);
-            send_ipc_or_toast(
-                &toast_c,
-                &IpcCommand::SetVisibility { mode },
-                "Saved visibility",
-            );
+            mutate_selected_bar(&cfg_c, &sel_c, &toast_c, "Saved visibility", |b| {
+                b.visibility = mode;
+            });
         });
+
+        vis_radios.push((mode, radio));
         vis_group.add(&row);
     }
 
     let grouping_group = adw::PreferencesGroup::builder()
         .title("Multi-Window Behavior")
-        .description("How multiple open windows of the same app are shown in the dock.")
         .build();
-
     let grouping_modes = [
-        (
-            WindowGroupingMode::Badge,
-            "Badge Count",
-            "Group into one icon with a top-right count badge and hover window switcher",
-        ),
-        (
-            WindowGroupingMode::Separate,
-            "Separate Icons",
-            "Show a separate dock icon for each open window",
-        ),
+        (WindowGroupingMode::Badge, "Badge Count", "Group into one icon with a top-right count badge and hover switcher"),
+        (WindowGroupingMode::Separate, "Separate Icons", "Show a separate dock icon for each open window"),
     ];
+    let mut grp_radios: Vec<(WindowGroupingMode, gtk4::CheckButton)> = Vec::new();
     let mut first_grp_radio: Option<gtk4::CheckButton> = None;
     for (gmode, title, subtitle) in grouping_modes {
         let row = adw::ActionRow::builder()
@@ -389,27 +456,24 @@ fn build_ui(app: &adw::Application) {
         } else {
             first_grp_radio = Some(radio.clone());
         }
-        radio.set_active(cfg.borrow().window_grouping == gmode);
         radio.set_valign(gtk4::Align::Center);
         row.add_suffix(&radio);
         row.set_activatable_widget(Some(&radio));
 
         let cfg_c = cfg.clone();
+        let sel_c = selected_bar.clone();
+        let upd_c = updating.clone();
         let toast_c = toast_overlay.clone();
         radio.connect_toggled(move |btn| {
-            if !btn.is_active() {
+            if upd_c.get() || !btn.is_active() {
                 return;
             }
-            let mut c = cfg_c.borrow_mut();
-            c.window_grouping = gmode;
-            let _ = c.save();
-            drop(c);
-            send_ipc_or_toast(
-                &toast_c,
-                &IpcCommand::SetGrouping { mode: gmode },
-                "Saved grouping mode",
-            );
+            mutate_selected_bar(&cfg_c, &sel_c, &toast_c, "Saved grouping mode", |b| {
+                b.window_grouping = gmode;
+            });
         });
+
+        grp_radios.push((gmode, radio));
         grouping_group.add(&row);
     }
 
@@ -417,23 +481,22 @@ fn build_ui(app: &adw::Application) {
         .title("Badge Dot Color")
         .subtitle("Color of the top-right window count badge")
         .build();
-    let initial_rgba = parse_hex_color(&cfg.borrow().badge_color).unwrap_or([0.94, 0.27, 0.27, 1.0]);
     #[allow(deprecated)]
-    let color_btn = gtk4::ColorButton::with_rgba(&gdk::RGBA::new(
-        initial_rgba[0],
-        initial_rgba[1],
-        initial_rgba[2],
-        1.0,
-    ));
+    let color_btn = gtk4::ColorButton::new();
     color_btn.set_title("Select Badge Color");
     color_btn.set_use_alpha(false);
     color_btn.set_valign(gtk4::Align::Center);
     badge_color_row.add_suffix(&color_btn);
     {
         let cfg_c = cfg.clone();
+        let sel_c = selected_bar.clone();
+        let upd_c = updating.clone();
         let toast_c = toast_overlay.clone();
         #[allow(deprecated)]
         color_btn.connect_rgba_notify(move |btn| {
+            if upd_c.get() {
+                return;
+            }
             let rgba = btn.rgba();
             let hex = format!(
                 "#{:02x}{:02x}{:02x}",
@@ -441,275 +504,20 @@ fn build_ui(app: &adw::Application) {
                 (rgba.green().clamp(0.0, 1.0) * 255.0).round() as u8,
                 (rgba.blue().clamp(0.0, 1.0) * 255.0).round() as u8
             );
-            let mut c = cfg_c.borrow_mut();
-            if c.badge_color.eq_ignore_ascii_case(&hex) {
-                return;
-            }
-            c.badge_color = hex.clone();
-            let _ = c.save();
-            drop(c);
-            send_ipc_or_toast(
-                &toast_c,
-                &IpcCommand::SetBadgeColor { color: hex },
-                "Saved badge color",
-            );
+            mutate_selected_bar(&cfg_c, &sel_c, &toast_c, "Saved badge color", |b| {
+                b.badge_color = hex;
+            });
         });
     }
     grouping_group.add(&badge_color_row);
 
-    let bars_group = adw::PreferencesGroup::builder()
-        .title("Dock Bars")
-        .description("Run multiple independent bars (for example: Bar 1 for pinned apps and Bar 2 for open apps).")
-        .build();
-    let add_bar_btn = gtk4::Button::with_label("Add Bar");
-    add_bar_btn.add_css_class("flat");
-    add_bar_btn.set_valign(gtk4::Align::Center);
-    bars_group.set_header_suffix(Some(&add_bar_btn));
-
-    let bar_rows: Rc<RefCell<Vec<adw::ExpanderRow>>> = Rc::new(RefCell::new(Vec::new()));
-    let rebuild_bars: Rc<dyn Fn()> = {
-        let cfg_c = cfg.clone();
-        let bg = bars_group.clone();
-        let rows_c = bar_rows.clone();
-        let toast_c = toast_overlay.clone();
-
-        Rc::new(move || {
-            for old in rows_c.borrow_mut().drain(..) {
-                bg.remove(&old);
-            }
-            let list = {
-                let c = cfg_c.borrow();
-                if c.bars.is_empty() {
-                    vec![c.primary_as_bar()]
-                } else {
-                    c.bars.clone()
-                }
-            };
-            let count = list.len();
-            for (idx, bar) in list.into_iter().enumerate() {
-                let exp = adw::ExpanderRow::builder()
-                    .title(&bar.name)
-                    .subtitle(format!(
-                        "{} | {} | {}",
-                        bar.position.as_str(),
-                        bar.filter.as_str(),
-                        bar.theme.as_str()
-                    ))
-                    .build();
-
-                let filter_labels = [
-                    "All Apps",
-                    "Pinned Only",
-                    "Open Apps Only",
-                    "Active Workspace",
-                ];
-                let filter_values = [
-                    BarFilter::All,
-                    BarFilter::PinnedOnly,
-                    BarFilter::OpenOnly,
-                    BarFilter::WorkspaceFocused,
-                ];
-                let filter_model = gtk4::StringList::new(&filter_labels);
-                let filter_row = adw::ComboRow::builder()
-                    .title("Content Filter")
-                    .model(&filter_model)
-                    .build();
-                let f_sel = filter_values
-                    .iter()
-                    .position(|f| *f == bar.filter)
-                    .unwrap_or(0) as u32;
-                filter_row.set_selected(f_sel);
-
-                let pos_labels = ["Bottom", "Top", "Left", "Right"];
-                let pos_values = [
-                    DockPosition::Bottom,
-                    DockPosition::Top,
-                    DockPosition::Left,
-                    DockPosition::Right,
-                ];
-                let pos_model = gtk4::StringList::new(&pos_labels);
-                let pos_row = adw::ComboRow::builder()
-                    .title("Position")
-                    .model(&pos_model)
-                    .build();
-                let p_sel = pos_values
-                    .iter()
-                    .position(|p| *p == bar.position)
-                    .unwrap_or(0) as u32;
-                pos_row.set_selected(p_sel);
-
-                let th_labels = [
-                    "Liquid",
-                    "Liquid Light",
-                    "Liquid Dark",
-                    "Blur",
-                    "Transparent",
-                    "Total Dark",
-                    "Total Light",
-                ];
-                let th_values = [
-                    ThemePreset::Liquid,
-                    ThemePreset::LiquidLight,
-                    ThemePreset::LiquidDark,
-                    ThemePreset::Blur,
-                    ThemePreset::Transparent,
-                    ThemePreset::TotalDark,
-                    ThemePreset::TotalLight,
-                ];
-                let th_model = gtk4::StringList::new(&th_labels);
-                let th_row = adw::ComboRow::builder()
-                    .title("Theme")
-                    .model(&th_model)
-                    .build();
-                let t_sel = th_values
-                    .iter()
-                    .position(|t| *t == bar.theme)
-                    .unwrap_or(0) as u32;
-                th_row.set_selected(t_sel);
-
-                {
-                    let cfg_cc = cfg_c.clone();
-                    let toast_cc = toast_c.clone();
-                    filter_row.connect_selected_notify(move |r| {
-                        let sel = r.selected() as usize;
-                        if let Some(&f) = filter_values.get(sel) {
-                            let mut c = cfg_cc.borrow_mut();
-                            if c.bars.is_empty() {
-                                let primary = c.primary_as_bar();
-                                c.bars.push(primary);
-                            }
-                            if let Some(b) = c.bars.get_mut(idx) {
-                                b.filter = f;
-                            }
-                            if idx == 0 {
-                                c.bar_filter = f;
-                            }
-                            let _ = c.save();
-                            drop(c);
-                            send_ipc_or_toast(&toast_cc, &IpcCommand::Reload, "Saved bar filter");
-                        }
-                    });
-                }
-                {
-                    let cfg_cc = cfg_c.clone();
-                    let toast_cc = toast_c.clone();
-                    pos_row.connect_selected_notify(move |r| {
-                        let sel = r.selected() as usize;
-                        if let Some(&p) = pos_values.get(sel) {
-                            let mut c = cfg_cc.borrow_mut();
-                            if c.bars.is_empty() {
-                                let primary = c.primary_as_bar();
-                                c.bars.push(primary);
-                            }
-                            if let Some(b) = c.bars.get_mut(idx) {
-                                b.position = p;
-                            }
-                            if idx == 0 {
-                                c.position = p;
-                            }
-                            let _ = c.save();
-                            drop(c);
-                            send_ipc_or_toast(&toast_cc, &IpcCommand::Reload, "Saved bar position");
-                        }
-                    });
-                }
-                {
-                    let cfg_cc = cfg_c.clone();
-                    let toast_cc = toast_c.clone();
-                    th_row.connect_selected_notify(move |r| {
-                        let sel = r.selected() as usize;
-                        if let Some(&t) = th_values.get(sel) {
-                            let mut c = cfg_cc.borrow_mut();
-                            if c.bars.is_empty() {
-                                let primary = c.primary_as_bar();
-                                c.bars.push(primary);
-                            }
-                            if let Some(b) = c.bars.get_mut(idx) {
-                                b.theme = t;
-                            }
-                            if idx == 0 {
-                                c.theme = t;
-                            }
-                            let _ = c.save();
-                            drop(c);
-                            send_ipc_or_toast(&toast_cc, &IpcCommand::Reload, "Saved bar theme");
-                        }
-                    });
-                }
-
-                exp.add_row(&filter_row);
-                exp.add_row(&pos_row);
-                exp.add_row(&th_row);
-
-                if count > 1 {
-                    let rm_btn = gtk4::Button::new();
-                    rm_btn.set_child(Some(&svg_image(SVG_REMOVE, 14, 14, Some(adaptive_tint()))));
-                    rm_btn.add_css_class("flat");
-                    rm_btn.set_valign(gtk4::Align::Center);
-                    rm_btn.set_tooltip_text(Some("Remove Bar"));
-                    exp.add_suffix(&rm_btn);
-
-                    let cfg_cc = cfg_c.clone();
-                    let toast_cc = toast_c.clone();
-                    let bg_c = bg.clone();
-                    let exp_c = exp.clone();
-                    rm_btn.connect_clicked(move |_| {
-                        let mut c = cfg_cc.borrow_mut();
-                        if idx < c.bars.len() {
-                            c.bars.remove(idx);
-                            let _ = c.save();
-                        }
-                        drop(c);
-                        bg_c.remove(&exp_c);
-                        send_ipc_or_toast(&toast_cc, &IpcCommand::Reload, "Removed bar");
-                    });
-                }
-
-                bg.add(&exp);
-                rows_c.borrow_mut().push(exp);
-            }
-        })
-    };
-    rebuild_bars();
-
-    {
-        let cfg_c = cfg.clone();
-        let toast_c = toast_overlay.clone();
-        let rebuild_c = rebuild_bars.clone();
-        add_bar_btn.connect_clicked(move |_| {
-            let mut c = cfg_c.borrow_mut();
-            if c.bars.is_empty() {
-                let primary = c.primary_as_bar();
-                c.bars.push(primary);
-            }
-            let next_num = c.bars.len() + 1;
-            let next_pos = match next_num % 4 {
-                2 => DockPosition::Left,
-                3 => DockPosition::Top,
-                0 => DockPosition::Right,
-                _ => DockPosition::Bottom,
-            };
-            let mut new_bar = BarConfig::default();
-            new_bar.id = format!("bar-{next_num}");
-            new_bar.name = format!("Bar {next_num}");
-            new_bar.filter = BarFilter::OpenOnly;
-            new_bar.position = next_pos;
-            new_bar.theme = ThemePreset::LiquidDark;
-            c.bars.push(new_bar);
-            let _ = c.save();
-            drop(c);
-            rebuild_c();
-            send_ipc_or_toast(&toast_c, &IpcCommand::Reload, "Added new dock bar");
-        });
-    }
-
-    layout_page.add(&bars_group);
+    layout_page.add(&filter_group);
     layout_page.add(&pos_group);
     layout_page.add(&vis_group);
     layout_page.add(&grouping_group);
 
     // ------------------------------------------------------------------
-    // Pane 3: Motion & Icons
+    // Pane 3: Motion & Icons (scoped to selected bar)
     // ------------------------------------------------------------------
     let motion_page = adw::PreferencesPage::new();
     let size_group = adw::PreferencesGroup::builder()
@@ -721,7 +529,6 @@ fn build_ui(app: &adw::Application) {
         .subtitle("28 px to 96 px")
         .build();
     let size_scale = gtk4::Scale::with_range(Orientation::Horizontal, 28.0, 96.0, 2.0);
-    size_scale.set_value(cfg.borrow().icon_size as f64);
     size_scale.set_size_request(200, -1);
     size_scale.set_draw_value(true);
     size_scale.set_value_pos(gtk4::PositionType::Left);
@@ -729,14 +536,17 @@ fn build_ui(app: &adw::Application) {
     size_row.add_suffix(&size_scale);
     {
         let cfg_c = cfg.clone();
+        let sel_c = selected_bar.clone();
+        let upd_c = updating.clone();
         let toast_c = toast_overlay.clone();
         size_scale.connect_value_changed(move |sc| {
+            if upd_c.get() {
+                return;
+            }
             let px = sc.value() as f32;
-            let mut c = cfg_c.borrow_mut();
-            c.icon_size = px;
-            let _ = c.save();
-            drop(c);
-            send_ipc_or_toast(&toast_c, &IpcCommand::SetIconSize { size: px }, "Saved icon size");
+            mutate_selected_bar(&cfg_c, &sel_c, &toast_c, "Saved icon size", |b| {
+                b.icon_size = px;
+            });
         });
     }
     size_group.add(&size_row);
@@ -744,14 +554,12 @@ fn build_ui(app: &adw::Application) {
     let mag_switch = adw::SwitchRow::builder()
         .title("Hover Magnification")
         .subtitle("Smooth Gaussian scale wave across neighboring icons")
-        .active(cfg.borrow().magnification_enabled)
         .build();
     let mag_scale_row = adw::ActionRow::builder()
         .title("Magnification Factor")
         .subtitle("1.0x to 2.2x")
         .build();
     let mag_scale = gtk4::Scale::with_range(Orientation::Horizontal, 1.0, 2.2, 0.05);
-    mag_scale.set_value(cfg.borrow().magnification_scale as f64);
     mag_scale.set_size_request(200, -1);
     mag_scale.set_draw_value(true);
     mag_scale.set_value_pos(gtk4::PositionType::Left);
@@ -760,39 +568,32 @@ fn build_ui(app: &adw::Application) {
 
     {
         let cfg_c = cfg.clone();
+        let sel_c = selected_bar.clone();
+        let upd_c = updating.clone();
         let toast_c = toast_overlay.clone();
         mag_switch.connect_active_notify(move |sw| {
+            if upd_c.get() {
+                return;
+            }
             let enabled = sw.is_active();
-            let mut c = cfg_c.borrow_mut();
-            c.magnification_enabled = enabled;
-            let scale = Some(c.magnification_scale);
-            let _ = c.save();
-            drop(c);
-            send_ipc_or_toast(
-                &toast_c,
-                &IpcCommand::SetMagnification { enabled, scale },
-                "Saved magnification",
-            );
+            mutate_selected_bar(&cfg_c, &sel_c, &toast_c, "Saved magnification", |b| {
+                b.magnification_enabled = enabled;
+            });
         });
     }
     {
         let cfg_c = cfg.clone();
+        let sel_c = selected_bar.clone();
+        let upd_c = updating.clone();
         let toast_c = toast_overlay.clone();
         mag_scale.connect_value_changed(move |sc| {
+            if upd_c.get() {
+                return;
+            }
             let factor = sc.value() as f32;
-            let mut c = cfg_c.borrow_mut();
-            c.magnification_scale = factor;
-            let enabled = c.magnification_enabled;
-            let _ = c.save();
-            drop(c);
-            send_ipc_or_toast(
-                &toast_c,
-                &IpcCommand::SetMagnification {
-                    enabled,
-                    scale: Some(factor),
-                },
-                "Saved magnification scale",
-            );
+            mutate_selected_bar(&cfg_c, &sel_c, &toast_c, "Saved magnification scale", |b| {
+                b.magnification_scale = factor;
+            });
         });
     }
     size_group.add(&mag_switch);
@@ -804,18 +605,20 @@ fn build_ui(app: &adw::Application) {
     let bounce_switch = adw::SwitchRow::builder()
         .title("Launch Bounce")
         .subtitle("Animate icons when launching an application")
-        .active(cfg.borrow().bounce_enabled)
         .build();
     {
         let cfg_c = cfg.clone();
+        let sel_c = selected_bar.clone();
+        let upd_c = updating.clone();
         let toast_c = toast_overlay.clone();
         bounce_switch.connect_active_notify(move |sw| {
+            if upd_c.get() {
+                return;
+            }
             let enabled = sw.is_active();
-            let mut c = cfg_c.borrow_mut();
-            c.bounce_enabled = enabled;
-            let _ = c.save();
-            drop(c);
-            send_ipc_or_toast(&toast_c, &IpcCommand::SetBounce { enabled }, "Saved bounce");
+            mutate_selected_bar(&cfg_c, &sel_c, &toast_c, "Saved bounce", |b| {
+                b.bounce_enabled = enabled;
+            });
         });
     }
 
@@ -824,7 +627,6 @@ fn build_ui(app: &adw::Application) {
         .subtitle("0.25x (slow) to 3.0x (snappy)")
         .build();
     let speed_scale = gtk4::Scale::with_range(Orientation::Horizontal, 0.25, 3.0, 0.05);
-    speed_scale.set_value(cfg.borrow().animation_speed as f64);
     speed_scale.set_size_request(200, -1);
     speed_scale.set_draw_value(true);
     speed_scale.set_value_pos(gtk4::PositionType::Left);
@@ -832,18 +634,17 @@ fn build_ui(app: &adw::Application) {
     speed_row.add_suffix(&speed_scale);
     {
         let cfg_c = cfg.clone();
+        let sel_c = selected_bar.clone();
+        let upd_c = updating.clone();
         let toast_c = toast_overlay.clone();
         speed_scale.connect_value_changed(move |sc| {
+            if upd_c.get() {
+                return;
+            }
             let speed = sc.value() as f32;
-            let mut c = cfg_c.borrow_mut();
-            c.animation_speed = speed;
-            let _ = c.save();
-            drop(c);
-            send_ipc_or_toast(
-                &toast_c,
-                &IpcCommand::SetAnimationSpeed { speed },
-                "Saved animation speed",
-            );
+            mutate_selected_bar(&cfg_c, &sel_c, &toast_c, "Saved animation speed", |b| {
+                b.animation_speed = speed;
+            });
         });
     }
 
@@ -853,7 +654,7 @@ fn build_ui(app: &adw::Application) {
     motion_page.add(&anim_group);
 
     // ------------------------------------------------------------------
-    // Pane 4: System (Service & Pinned Apps)
+    // Pane 4: System (Service & Selected Bar Pinned Apps)
     // ------------------------------------------------------------------
     let system_page = adw::PreferencesPage::new();
     let service_group = adw::PreferencesGroup::builder()
@@ -885,27 +686,23 @@ fn build_ui(app: &adw::Application) {
     {
         let sr = status_row.clone();
         let to = toast_overlay.clone();
-        start_btn.connect_clicked(move |_| {
-            match cli::start_service_cmd(false) {
-                Ok(msg) => {
-                    sr.set_subtitle("Running");
-                    to.add_toast(adw::Toast::new(&msg));
-                }
-                Err(e) => to.add_toast(adw::Toast::new(&e)),
+        start_btn.connect_clicked(move |_| match cli::start_service_cmd(false) {
+            Ok(msg) => {
+                sr.set_subtitle("Running");
+                to.add_toast(adw::Toast::new(&msg));
             }
+            Err(e) => to.add_toast(adw::Toast::new(&e)),
         });
     }
     {
         let sr = status_row.clone();
         let to = toast_overlay.clone();
-        restart_btn.connect_clicked(move |_| {
-            match cli::restart_service_cmd() {
-                Ok(msg) => {
-                    sr.set_subtitle("Running");
-                    to.add_toast(adw::Toast::new(&msg));
-                }
-                Err(e) => to.add_toast(adw::Toast::new(&e)),
+        restart_btn.connect_clicked(move |_| match cli::restart_service_cmd() {
+            Ok(msg) => {
+                sr.set_subtitle("Running");
+                to.add_toast(adw::Toast::new(&msg));
             }
+            Err(e) => to.add_toast(adw::Toast::new(&e)),
         });
     }
     {
@@ -948,7 +745,7 @@ fn build_ui(app: &adw::Application) {
 
     let pins_group = adw::PreferencesGroup::builder()
         .title("Pinned Applications")
-        .description("Add or remove app IDs pinned to the dock.")
+        .description("Apps pinned to the selected bar.")
         .build();
 
     let add_pin_row = adw::EntryRow::builder()
@@ -965,6 +762,7 @@ fn build_ui(app: &adw::Application) {
     let pin_rows: Rc<RefCell<Vec<adw::ActionRow>>> = Rc::new(RefCell::new(Vec::new()));
     let rebuild_pins: Rc<dyn Fn()> = {
         let cfg_c = cfg.clone();
+        let sel_c = selected_bar.clone();
         let pins_g = pins_group.clone();
         let pin_rows_c = pin_rows.clone();
         let toast_c = toast_overlay.clone();
@@ -973,7 +771,14 @@ fn build_ui(app: &adw::Application) {
             for old in pin_rows_c.borrow_mut().drain(..) {
                 pins_g.remove(&old);
             }
-            let apps = cfg_c.borrow().pinned_apps.clone();
+            let apps = {
+                let c = cfg_c.borrow();
+                let idx = sel_c.get().min(c.bars.len().saturating_sub(1));
+                c.bars
+                    .get(idx)
+                    .map(|b| b.pinned_apps.clone())
+                    .unwrap_or_default()
+            };
             for app_id in apps {
                 let row = adw::ActionRow::builder().title(&app_id).build();
                 let rm_btn = gtk4::Button::new();
@@ -985,22 +790,15 @@ fn build_ui(app: &adw::Application) {
 
                 let app_id_c = app_id.clone();
                 let cfg_cc = cfg_c.clone();
+                let sel_cc = sel_c.clone();
                 let toast_cc = toast_c.clone();
                 let pins_gg = pins_g.clone();
                 let row_c = row.clone();
                 rm_btn.connect_clicked(move |_| {
-                    let mut c = cfg_cc.borrow_mut();
-                    c.pinned_apps.retain(|p| !p.eq_ignore_ascii_case(&app_id_c));
-                    let _ = c.save();
-                    drop(c);
                     pins_gg.remove(&row_c);
-                    send_ipc_or_toast(
-                        &toast_cc,
-                        &IpcCommand::Unpin {
-                            app_id: app_id_c.clone(),
-                        },
-                        "Unpinned app",
-                    );
+                    mutate_selected_bar(&cfg_cc, &sel_cc, &toast_cc, "Unpinned app", |b| {
+                        b.pinned_apps.retain(|p| !p.eq_ignore_ascii_case(&app_id_c));
+                    });
                 });
 
                 pins_g.add(&row);
@@ -1008,11 +806,11 @@ fn build_ui(app: &adw::Application) {
             }
         })
     };
-    rebuild_pins();
 
     {
         let entry_c = add_pin_row.clone();
         let cfg_c = cfg.clone();
+        let sel_c = selected_bar.clone();
         let toast_c = toast_overlay.clone();
         let rebuild_c = rebuild_pins.clone();
         add_pin_btn.connect_clicked(move |_| {
@@ -1020,15 +818,13 @@ fn build_ui(app: &adw::Application) {
             if app_id.is_empty() {
                 return;
             }
-            let mut c = cfg_c.borrow_mut();
-            if !c.pinned_apps.iter().any(|p| p.eq_ignore_ascii_case(&app_id)) {
-                c.pinned_apps.push(app_id.clone());
-                let _ = c.save();
-            }
-            drop(c);
+            mutate_selected_bar(&cfg_c, &sel_c, &toast_c, "Pinned app", |b| {
+                if !b.pinned_apps.iter().any(|p| p.eq_ignore_ascii_case(&app_id)) {
+                    b.pinned_apps.push(app_id.clone());
+                }
+            });
             entry_c.set_text("");
             rebuild_c();
-            send_ipc_or_toast(&toast_c, &IpcCommand::Pin { app_id }, "Pinned app");
         });
     }
 
@@ -1036,56 +832,324 @@ fn build_ui(app: &adw::Application) {
     system_page.add(&pins_group);
 
     // ------------------------------------------------------------------
-    // ViewStack + HeaderBar ViewSwitcher (macOS Settings style)
+    // Stack + Left Sidebar Navigation (zero top-left logo)
     // ------------------------------------------------------------------
-    stack.add_titled_with_icon(
-        &appearance_page,
-        Some("appearance"),
-        "Appearance",
-        "drizzle-appearance-symbolic",
-    );
-    stack.add_titled_with_icon(
-        &layout_page,
-        Some("layout"),
-        "Layout",
-        "drizzle-layout-symbolic",
-    );
-    stack.add_titled_with_icon(
-        &motion_page,
-        Some("motion"),
-        "Motion",
-        "drizzle-motion-symbolic",
-    );
-    stack.add_titled_with_icon(
-        &system_page,
-        Some("system"),
-        "System",
-        "drizzle-system-symbolic",
-    );
+    stack.add_named(&appearance_page, Some("appearance"));
+    stack.add_named(&layout_page, Some("layout"));
+    stack.add_named(&motion_page, Some("motion"));
+    stack.add_named(&system_page, Some("system"));
 
-    let switcher = adw::ViewSwitcher::builder()
-        .stack(&stack)
-        .policy(adw::ViewSwitcherPolicy::Wide)
+    let sidebar_list = gtk4::ListBox::new();
+    sidebar_list.add_css_class("navigation-sidebar");
+    sidebar_list.set_selection_mode(gtk4::SelectionMode::Single);
+    sidebar_list.set_size_request(184, -1);
+
+    let nav_items = [
+        ("appearance", "Appearance", "drizzle-appearance-symbolic"),
+        ("layout", "Layout", "drizzle-layout-symbolic"),
+        ("motion", "Motion", "drizzle-motion-symbolic"),
+        ("system", "System", "drizzle-system-symbolic"),
+    ];
+
+    for (id, label, icon_name) in nav_items {
+        let row_box = gtk4::Box::new(Orientation::Horizontal, 10);
+        row_box.set_margin_top(8);
+        row_box.set_margin_bottom(8);
+        row_box.set_margin_start(8);
+        row_box.set_margin_end(8);
+        let icon = gtk4::Image::from_icon_name(icon_name);
+        icon.set_pixel_size(16);
+        let lbl = gtk4::Label::new(Some(label));
+        lbl.set_xalign(0.0);
+        row_box.append(&icon);
+        row_box.append(&lbl);
+
+        let lrow = gtk4::ListBoxRow::new();
+        lrow.set_child(Some(&row_box));
+        lrow.set_widget_name(id);
+        sidebar_list.append(&lrow);
+    }
+
+    if let Some(first) = sidebar_list.row_at_index(0) {
+        sidebar_list.select_row(Some(&first));
+    }
+    {
+        let st = stack.clone();
+        sidebar_list.connect_row_selected(move |_, row| {
+            if let Some(r) = row {
+                st.set_visible_child_name(&r.widget_name());
+            }
+        });
+    }
+
+    let sidebar_scroll = gtk4::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk4::PolicyType::Never)
+        .child(&sidebar_list)
         .build();
+
+    // ------------------------------------------------------------------
+    // Top HeaderBar: Bar Selector DropDown (+ Add New Bar) + Rename Pencil + Delete
+    // ------------------------------------------------------------------
+    let bar_dropdown = gtk4::DropDown::from_strings(&["Bar 1"]);
+    bar_dropdown.set_valign(gtk4::Align::Center);
+
+    let rename_btn = gtk4::Button::new();
+    rename_btn.set_child(Some(&svg_image(SVG_PENCIL, 15, 15, Some(adaptive_tint()))));
+    rename_btn.add_css_class("flat");
+    rename_btn.set_valign(gtk4::Align::Center);
+    rename_btn.set_tooltip_text(Some("Rename Bar"));
+
+    let delete_btn = gtk4::Button::new();
+    delete_btn.set_child(Some(&svg_image(SVG_TRASH, 15, 15, Some(adaptive_tint()))));
+    delete_btn.add_css_class("flat");
+    delete_btn.set_valign(gtk4::Align::Center);
+    delete_btn.set_tooltip_text(Some("Delete Bar"));
+
+    let bar_controls = gtk4::Box::new(Orientation::Horizontal, 4);
+    bar_controls.set_valign(gtk4::Align::Center);
+    bar_controls.append(&bar_dropdown);
+    bar_controls.append(&rename_btn);
+    bar_controls.append(&delete_btn);
+
+    let refresh_dropdown: Rc<dyn Fn()> = {
+        let cfg_c = cfg.clone();
+        let sel_c = selected_bar.clone();
+        let upd_c = updating.clone();
+        let dd_c = bar_dropdown.clone();
+        let del_c = delete_btn.clone();
+
+        Rc::new(move || {
+            upd_c.set(true);
+            let c = cfg_c.borrow();
+            let mut names: Vec<String> = c.bars.iter().map(|b| b.name.clone()).collect();
+            let bar_count = names.len();
+            names.push("+ Add New Bar".to_string());
+            let refs: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
+            let model = gtk4::StringList::new(&refs);
+            dd_c.set_model(Some(&model));
+            let idx = sel_c.get().min(bar_count.saturating_sub(1));
+            sel_c.set(idx);
+            dd_c.set_selected(idx as u32);
+            del_c.set_sensitive(bar_count > 1);
+            upd_c.set(false);
+        })
+    };
+
+    let load_bar_into_ui: Rc<dyn Fn()> = {
+        let cfg_c = cfg.clone();
+        let sel_c = selected_bar.clone();
+        let upd_c = updating.clone();
+        let theme_radios_c = theme_radios.clone();
+        let border_row_c = border_row.clone();
+        let filter_radios_c = filter_radios.clone();
+        let pos_radios_c = pos_radios.clone();
+        let vis_radios_c = vis_radios.clone();
+        let grp_radios_c = grp_radios.clone();
+        let color_btn_c = color_btn.clone();
+        let size_scale_c = size_scale.clone();
+        let mag_switch_c = mag_switch.clone();
+        let mag_scale_c = mag_scale.clone();
+        let bounce_switch_c = bounce_switch.clone();
+        let speed_scale_c = speed_scale.clone();
+        let rebuild_pins_c = rebuild_pins.clone();
+
+        Rc::new(move || {
+            upd_c.set(true);
+            let bar = {
+                let c = cfg_c.borrow();
+                let idx = sel_c.get().min(c.bars.len().saturating_sub(1));
+                c.bars.get(idx).cloned().unwrap_or_default()
+            };
+
+            for (preset, r) in &theme_radios_c {
+                if *preset == bar.theme {
+                    r.set_active(true);
+                }
+            }
+            border_row_c.set_active(bar.transparent_border);
+
+            for (fmode, r) in &filter_radios_c {
+                if *fmode == bar.filter {
+                    r.set_active(true);
+                }
+            }
+            for (pos, r) in &pos_radios_c {
+                if *pos == bar.position {
+                    r.set_active(true);
+                }
+            }
+            for (vmode, r) in &vis_radios_c {
+                if *vmode == bar.visibility {
+                    r.set_active(true);
+                }
+            }
+            for (gmode, r) in &grp_radios_c {
+                if *gmode == bar.window_grouping {
+                    r.set_active(true);
+                }
+            }
+
+            let rgba = parse_hex_color(&bar.badge_color).unwrap_or([0.94, 0.27, 0.27, 1.0]);
+            #[allow(deprecated)]
+            color_btn_c.set_rgba(&gdk::RGBA::new(rgba[0], rgba[1], rgba[2], 1.0));
+
+            size_scale_c.set_value(bar.icon_size as f64);
+            mag_switch_c.set_active(bar.magnification_enabled);
+            mag_scale_c.set_value(bar.magnification_scale as f64);
+            bounce_switch_c.set_active(bar.bounce_enabled);
+            speed_scale_c.set_value(bar.animation_speed as f64);
+
+            upd_c.set(false);
+            rebuild_pins_c();
+        })
+    };
+
+    refresh_dropdown();
+    load_bar_into_ui();
+
+    // Handle bar dropdown selection (+ Add New Bar at the end)
+    {
+        let cfg_c = cfg.clone();
+        let sel_c = selected_bar.clone();
+        let upd_c = updating.clone();
+        let toast_c = toast_overlay.clone();
+        let refresh_dd = refresh_dropdown.clone();
+        let load_ui = load_bar_into_ui.clone();
+
+        bar_dropdown.connect_selected_notify(move |dd| {
+            if upd_c.get() {
+                return;
+            }
+            let pos = dd.selected() as usize;
+            let bar_count = cfg_c.borrow().bars.len();
+            if pos >= bar_count {
+                let mut c = cfg_c.borrow_mut();
+                ensure_bars_populated(&mut c);
+                let next_num = c.bars.len() + 1;
+                let next_pos = match next_num % 4 {
+                    2 => DockPosition::Left,
+                    3 => DockPosition::Top,
+                    0 => DockPosition::Right,
+                    _ => DockPosition::Bottom,
+                };
+                let mut new_bar = BarConfig::default();
+                new_bar.id = format!("bar-{next_num}");
+                new_bar.name = format!("Bar {next_num}");
+                new_bar.filter = BarFilter::OpenOnly;
+                new_bar.position = next_pos;
+                new_bar.theme = ThemePreset::LiquidDark;
+                c.bars.push(new_bar);
+                let new_idx = c.bars.len() - 1;
+                sync_primary_from_bar0(&mut c);
+                let _ = c.save();
+                drop(c);
+
+                sel_c.set(new_idx);
+                refresh_dd();
+                load_ui();
+                send_reload_or_toast(&toast_c, "Added new bar");
+            } else {
+                sel_c.set(pos);
+                load_ui();
+            }
+        });
+    }
+
+    // Rename popover on pencil button
+    let rename_popover = gtk4::Popover::new();
+    rename_popover.set_parent(&rename_btn);
+    let rename_box = gtk4::Box::new(Orientation::Horizontal, 6);
+    rename_box.set_margin_top(6);
+    rename_box.set_margin_bottom(6);
+    rename_box.set_margin_start(6);
+    rename_box.set_margin_end(6);
+    let rename_entry = gtk4::Entry::new();
+    rename_entry.set_placeholder_text(Some("Bar name"));
+    let rename_save = gtk4::Button::with_label("Save");
+    rename_save.add_css_class("suggested-action");
+    rename_box.append(&rename_entry);
+    rename_box.append(&rename_save);
+    rename_popover.set_child(Some(&rename_box));
+
+    {
+        let cfg_c = cfg.clone();
+        let sel_c = selected_bar.clone();
+        let pop_c = rename_popover.clone();
+        let ent_c = rename_entry.clone();
+        rename_btn.connect_clicked(move |_| {
+            let cur_name = {
+                let c = cfg_c.borrow();
+                let idx = sel_c.get().min(c.bars.len().saturating_sub(1));
+                c.bars.get(idx).map(|b| b.name.clone()).unwrap_or_default()
+            };
+            ent_c.set_text(&cur_name);
+            pop_c.popup();
+        });
+    }
+    {
+        let cfg_c = cfg.clone();
+        let sel_c = selected_bar.clone();
+        let pop_c = rename_popover.clone();
+        let ent_c = rename_entry.clone();
+        let refresh_dd = refresh_dropdown.clone();
+        let toast_c = toast_overlay.clone();
+        rename_save.connect_clicked(move |_| {
+            let new_name = ent_c.text().trim().to_string();
+            if !new_name.is_empty() {
+                mutate_selected_bar(&cfg_c, &sel_c, &toast_c, "Renamed bar", |b| {
+                    b.name = new_name;
+                });
+                refresh_dd();
+            }
+            pop_c.popdown();
+        });
+    }
+
+    // Delete selected bar button
+    {
+        let cfg_c = cfg.clone();
+        let sel_c = selected_bar.clone();
+        let toast_c = toast_overlay.clone();
+        let refresh_dd = refresh_dropdown.clone();
+        let load_ui = load_bar_into_ui.clone();
+        delete_btn.connect_clicked(move |_| {
+            let mut c = cfg_c.borrow_mut();
+            if c.bars.len() <= 1 {
+                return;
+            }
+            let idx = sel_c.get().min(c.bars.len() - 1);
+            c.bars.remove(idx);
+            sync_primary_from_bar0(&mut c);
+            let _ = c.save();
+            drop(c);
+
+            sel_c.set(idx.saturating_sub(1));
+            refresh_dd();
+            load_ui();
+            send_reload_or_toast(&toast_c, "Deleted bar");
+        });
+    }
 
     let header = adw::HeaderBar::builder()
-        .title_widget(&switcher)
+        .title_widget(&bar_controls)
         .build();
-    let app_icon = svg_image(SVG_APP_ICON, 22, 22, None);
-    app_icon.set_margin_start(6);
-    header.pack_start(&app_icon);
+
+    let body_paned = gtk4::Box::new(Orientation::Horizontal, 0);
+    body_paned.append(&sidebar_scroll);
+    body_paned.append(&gtk4::Separator::new(Orientation::Vertical));
+    body_paned.append(&stack);
 
     let toolbar_view = adw::ToolbarView::new();
     toolbar_view.add_top_bar(&header);
-    toolbar_view.set_content(Some(&stack));
+    toolbar_view.set_content(Some(&body_paned));
     toast_overlay.set_child(Some(&toolbar_view));
 
     let window = adw::ApplicationWindow::builder()
         .application(app)
         .title("Drizzle Settings")
         .icon_name("drizzle")
-        .default_width(680)
-        .default_height(540)
+        .default_width(760)
+        .default_height(560)
         .content(&toast_overlay)
         .build();
 
