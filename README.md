@@ -22,7 +22,9 @@ A lightweight, low-RAM, macOS-inspired Liquid Glass dock for Wayland, built in R
   - Active and focused window indicator dots
   - Right-click context menu (Launch / New Window, Pin / Unpin, Close Window)
 - **Native niri Integration**: Connects directly to `$NIRI_SOCKET` event stream for instant window tracking, focus switching, and smart overlap detection.
-- **Full CLI Control**: Live-reloads themes, animations, pins, and visibility over a UNIX socket without restarting the dock.
+- **Full CLI & Settings GUI**:
+  - Live-reloading `drizzle` CLI commands over a UNIX socket without restarting the dock.
+  - Native GTK4 + libadwaita settings app (`drizzle gui` / `drizzle settings` or **Drizzle Settings** in your app launcher) with custom SVG icons and automatic Light/Dark mode.
 
 ## Installation
 
@@ -106,6 +108,7 @@ Then run `drizzle liquid` (and reload `lniri` if needed). Because `drizzle liqui
 
 ```text
 drizzle -h                       Show help and all commands
+drizzle gui                      Open the Drizzle Settings GUI (alias: settings)
 drizzle liquid                   Switch to compositor Liquid Glass theme (default)
 drizzle liquid light             Switch to Liquid Glass Light theme
 drizzle liquid dark              Switch to Liquid Glass Dark theme
