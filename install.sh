@@ -142,16 +142,16 @@ install_desktop_entry() {
     cat << 'EOF' > "${icon_dir}/drizzle.svg"
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#3b82f6"/>
-      <stop offset="100%" stop-color="#6366f1"/>
+    <linearGradient id="d" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1e293b"/>
+      <stop offset="100%" stop-color="#0f172a"/>
     </linearGradient>
   </defs>
-  <rect x="4" y="4" width="56" height="56" rx="14" fill="url(#bg)"/>
-  <rect x="10" y="34" width="44" height="16" rx="8" fill="#ffffff" fill-opacity="0.28" stroke="#ffffff" stroke-opacity="0.75" stroke-width="1.5"/>
-  <circle cx="22" cy="42" r="4" fill="#ffffff"/>
-  <circle cx="32" cy="42" r="4" fill="#ffffff"/>
-  <circle cx="42" cy="42" r="4" fill="#ffffff"/>
+  <rect x="4" y="4" width="56" height="56" rx="15" fill="url(#d)" stroke="#ffffff" stroke-opacity="0.16" stroke-width="1.5"/>
+  <rect x="11" y="38" width="42" height="14" rx="7" fill="#ffffff" fill-opacity="0.18" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1.2"/>
+  <rect x="17" y="41.5" width="7" height="7" rx="2.2" fill="#ffffff" fill-opacity="0.92"/>
+  <rect x="28.5" y="40.5" width="7" height="8" rx="2.2" fill="#60a5fa"/>
+  <rect x="40" y="41.5" width="7" height="7" rx="2.2" fill="#ffffff" fill-opacity="0.92"/>
 </svg>
 EOF
 
@@ -165,6 +165,13 @@ Icon=drizzle
 Terminal=false
 Categories=Settings;DesktopSettings;
 EOF
+
+    if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+        gtk-update-icon-cache -f -t "${HOME}/.local/share/icons/hicolor" >/dev/null 2>&1 || true
+    fi
+    if command -v update-desktop-database >/dev/null 2>&1; then
+        update-desktop-database "${app_dir}" >/dev/null 2>&1 || true
+    fi
 }
 
 install_service_and_start() {

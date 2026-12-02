@@ -12,10 +12,11 @@ use tiny_skia::{Pixmap, Transform};
 
 const APP_ID: &str = "org.tattva.drizzle.Settings";
 
-const SVG_APPEARANCE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="14" rx="4"/><path d="M7 14h10"/><circle cx="8.5" cy="10" r="1.5"/><circle cx="12" cy="10" r="1.5"/><circle cx="15.5" cy="10" r="1.5"/></svg>"#;
-const SVG_LAYOUT: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><rect x="7" y="15" width="10" height="2.5" rx="1.25"/></svg>"#;
-const SVG_MOTION: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17c3-7 5-10 8-10s5 3 8 10"/><circle cx="12" cy="7" r="2"/></svg>"#;
-const SVG_SYSTEM: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M4.93 4.93l2.12 2.12m9.9 9.9l2.12 2.12M2 12h3m14 0h3M4.93 19.07l2.12-2.12m9.9-9.9l2.12-2.12"/></svg>"#;
+const SVG_APPEARANCE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="14" rx="4"/><path d="M7 14h10"/><circle cx="8.5" cy="10" r="1.4"/><circle cx="12" cy="10" r="1.4"/><circle cx="15.5" cy="10" r="1.4"/></svg>"##;
+const SVG_LAYOUT: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><rect x="7" y="15" width="10" height="2.5" rx="1.25" fill="#000000" stroke="none"/></svg>"##;
+const SVG_MOTION: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17c3-7 5-10 8-10s5 3 8 10"/><circle cx="12" cy="7" r="2" fill="#000000" stroke="none"/></svg>"##;
+const SVG_SYSTEM: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M4.93 4.93l2.12 2.12m9.9 9.9l2.12 2.12M2 12h3m14 0h3M4.93 19.07l2.12-2.12m9.9-9.9l2.12-2.12"/></svg>"##;
+const SVG_APP_ICON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="d" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#1e293b"/><stop offset="100%" stop-color="#0f172a"/></linearGradient></defs><rect x="4" y="4" width="56" height="56" rx="15" fill="url(#d)" stroke="#ffffff" stroke-opacity="0.16" stroke-width="1.5"/><rect x="11" y="38" width="42" height="14" rx="7" fill="#ffffff" fill-opacity="0.18" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1.2"/><rect x="17" y="41.5" width="7" height="7" rx="2.2" fill="#ffffff" fill-opacity="0.92"/><rect x="28.5" y="40.5" width="7" height="8" rx="2.2" fill="#60a5fa"/><rect x="40" y="41.5" width="7" height="7" rx="2.2" fill="#ffffff" fill-opacity="0.92"/></svg>"##;
 const SVG_REMOVE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>"#;
 const SVG_ADD: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>"#;
 
@@ -94,12 +95,34 @@ fn adaptive_tint() -> [u8; 4] {
     }
 }
 
+fn register_custom_icons() {
+    let base = dirs::data_dir()
+        .unwrap_or_else(|| std::path::PathBuf::from("/tmp"))
+        .join("drizzle/icons");
+    let actions = base.join("hicolor/scalable/actions");
+    let apps = base.join("hicolor/scalable/apps");
+    let _ = std::fs::create_dir_all(&actions);
+    let _ = std::fs::create_dir_all(&apps);
+
+    let _ = std::fs::write(actions.join("drizzle-appearance-symbolic.svg"), SVG_APPEARANCE);
+    let _ = std::fs::write(actions.join("drizzle-layout-symbolic.svg"), SVG_LAYOUT);
+    let _ = std::fs::write(actions.join("drizzle-motion-symbolic.svg"), SVG_MOTION);
+    let _ = std::fs::write(actions.join("drizzle-system-symbolic.svg"), SVG_SYSTEM);
+    let _ = std::fs::write(apps.join("drizzle.svg"), SVG_APP_ICON);
+
+    if let Some(display) = gdk::Display::default() {
+        let theme = gtk4::IconTheme::for_display(&display);
+        theme.add_search_path(&base);
+    }
+}
+
 pub fn run_gui() -> Result<(), String> {
     let app = adw::Application::builder().application_id(APP_ID).build();
 
     app.connect_activate(|app| {
         // Respect system Light / Dark mode automatically (Apple HIG Dark Mode guideline)
         adw::StyleManager::default().set_color_scheme(adw::ColorScheme::Default);
+        register_custom_icons();
         build_ui(app);
     });
 
@@ -666,13 +689,30 @@ fn build_ui(app: &adw::Application) {
     // ------------------------------------------------------------------
     // ViewStack + HeaderBar ViewSwitcher (macOS Settings style)
     // ------------------------------------------------------------------
-    let p1 = stack.add_titled(&appearance_page, Some("appearance"), "Appearance");
-    let p2 = stack.add_titled(&layout_page, Some("layout"), "Layout");
-    let p3 = stack.add_titled(&motion_page, Some("motion"), "Motion");
-    let p4 = stack.add_titled(&system_page, Some("system"), "System");
-
-    // Note: AdwViewSwitcher uses icon names or text; keep clean single-word labels
-    let _ = (p1, p2, p3, p4);
+    stack.add_titled_with_icon(
+        &appearance_page,
+        Some("appearance"),
+        "Appearance",
+        "drizzle-appearance-symbolic",
+    );
+    stack.add_titled_with_icon(
+        &layout_page,
+        Some("layout"),
+        "Layout",
+        "drizzle-layout-symbolic",
+    );
+    stack.add_titled_with_icon(
+        &motion_page,
+        Some("motion"),
+        "Motion",
+        "drizzle-motion-symbolic",
+    );
+    stack.add_titled_with_icon(
+        &system_page,
+        Some("system"),
+        "System",
+        "drizzle-system-symbolic",
+    );
 
     let switcher = adw::ViewSwitcher::builder()
         .stack(&stack)
@@ -682,10 +722,9 @@ fn build_ui(app: &adw::Application) {
     let header = adw::HeaderBar::builder()
         .title_widget(&switcher)
         .build();
-    let app_icon = svg_image(SVG_APPEARANCE, 18, 18, Some(adaptive_tint()));
+    let app_icon = svg_image(SVG_APP_ICON, 22, 22, None);
     app_icon.set_margin_start(6);
     header.pack_start(&app_icon);
-    let _ = (SVG_LAYOUT, SVG_MOTION, SVG_SYSTEM);
 
     let toolbar_view = adw::ToolbarView::new();
     toolbar_view.add_top_bar(&header);
@@ -695,6 +734,7 @@ fn build_ui(app: &adw::Application) {
     let window = adw::ApplicationWindow::builder()
         .application(app)
         .title("Drizzle Settings")
+        .icon_name("drizzle")
         .default_width(680)
         .default_height(540)
         .content(&toast_overlay)
