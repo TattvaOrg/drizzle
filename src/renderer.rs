@@ -96,9 +96,9 @@ void main() {
             clamp(ny, 0.02, 0.98)
         );
         vec2 normal = sd_round_box_grad(p, inner_size * 0.5, u_radius);
-        // Meniscus lens curve: flat & crystal clear in center, refracts strongly near curved perimeter
-        float meniscus = smoothstep(-22.0, 0.0, d);
-        float lens_curve = pow(meniscus, 1.65);
+        // Meniscus lens curve: subtle optical diffusion in center, strong refraction near curved perimeter
+        float meniscus = smoothstep(-24.0, 0.0, d);
+        float lens_curve = pow(meniscus, 1.55);
 
         if (u_is_glass > 1.5) {
             // Clean smooth blur with zero lens distortion or edge lights
@@ -106,19 +106,26 @@ void main() {
             base.rgb = mix(blurred, base.rgb, base.a);
             base.a = 0.94;
         } else {
-            // Pure optical liquid glass refraction + subtle chromatic dispersion at meniscus
-            float bend = lens_curve * 0.065;
-            vec2 uv_r = clamp(bg_uv - normal * bend * 1.08, 0.002, 0.998);
+            // macOS-style Liquid Glass: optical lens refraction + chromatic dispersion + silky center diffusion
+            float bend = lens_curve * 0.075;
+            vec2 uv_r = clamp(bg_uv - normal * bend * 1.10, 0.002, 0.998);
             vec2 uv_g = clamp(bg_uv - normal * bend * 1.00, 0.002, 0.998);
-            vec2 uv_b = clamp(bg_uv - normal * bend * 0.92, 0.002, 0.998);
+            vec2 uv_b = clamp(bg_uv - normal * bend * 0.90, 0.002, 0.998);
 
-            // Slight softening only in the curved bevel, razor-clear in center
             vec3 refracted;
             refracted.r = texture2D(u_backdrop, uv_r).r;
             refracted.g = texture2D(u_backdrop, uv_g).g;
             refracted.b = texture2D(u_backdrop, uv_b).b;
 
-            base.rgb = mix(refracted, base.rgb, base.a);
+            vec3 center_soft = sample_backdrop_blur(uv_g, 0.008);
+            vec3 glass_rgb = mix(refracted, center_soft, 0.28 * (1.0 - lens_curve));
+
+            // Subtle vibrancy boost & adaptive luminance tinting (light vs dark backdrops)
+            float luma = dot(glass_rgb, vec3(0.299, 0.587, 0.114));
+            glass_rgb = clamp(mix(vec3(luma), glass_rgb, 1.16), 0.0, 1.0);
+            float tint_alpha = mix(0.14, base.a, smoothstep(0.15, 0.85, luma));
+
+            base.rgb = mix(glass_rgb, base.rgb, tint_alpha);
             base.a = 0.96;
         }
     }

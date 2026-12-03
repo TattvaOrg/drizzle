@@ -658,7 +658,7 @@ impl App {
             }
             let needs_backdrop = matches!(
                 bar.dock.config.theme,
-                ThemePreset::LiquidLight | ThemePreset::LiquidDark | ThemePreset::Blur
+                ThemePreset::LiquidGlass | ThemePreset::Blur
             );
             if !needs_backdrop || bar.last_capture.elapsed() < Duration::from_millis(250) {
                 continue;

@@ -40,8 +40,8 @@ impl DockPosition {
 #[serde(rename_all = "kebab-case")]
 pub enum ThemePreset {
     Liquid,
-    LiquidLight,
-    LiquidDark,
+    #[serde(alias = "liquid-light", alias = "liquid-dark")]
+    LiquidGlass,
     Blur,
     Transparent,
     TotalDark,
@@ -52,8 +52,7 @@ impl ThemePreset {
     pub fn as_str(&self) -> &'static str {
         match self {
             ThemePreset::Liquid => "liquid",
-            ThemePreset::LiquidLight => "liquid-light",
-            ThemePreset::LiquidDark => "liquid-dark",
+            ThemePreset::LiquidGlass => "liquid-glass",
             ThemePreset::Blur => "blur",
             ThemePreset::Transparent => "transparent",
             ThemePreset::TotalDark => "total-dark",
@@ -64,10 +63,9 @@ impl ThemePreset {
     pub fn from_name(s: &str) -> Option<Self> {
         match s.trim().to_ascii_lowercase().as_str() {
             "liquid" | "clear" => Some(ThemePreset::Liquid),
-            "liquid-light" | "liquid_light" | "liquid light" | "ll" => {
-                Some(ThemePreset::LiquidLight)
-            }
-            "liquid-dark" | "liquid_dark" | "liquid dark" | "ld" => Some(ThemePreset::LiquidDark),
+            "liquid-glass" | "liquid_glass" | "liquid glass" | "lg" | "liquid-light"
+            | "liquid_light" | "liquid light" | "ll" | "liquid-dark" | "liquid_dark"
+            | "liquid dark" | "ld" => Some(ThemePreset::LiquidGlass),
             "blur" | "blure" | "frosted" => Some(ThemePreset::Blur),
             "transparent" | "transprent" => Some(ThemePreset::Transparent),
             "total-dark" | "total_dark" | "total dark" | "dark" | "td" => {
@@ -459,38 +457,21 @@ impl ThemePreset {
                 menu_hover: [1.0, 1.0, 1.0, 0.16],
                 is_glass: 2.0,
             },
-            ThemePreset::LiquidLight => ThemeColors {
-                bg: [0.94, 0.96, 1.0, 0.34],
-                bg_top: [1.0, 1.0, 1.0, 0.52],
-                border_top: [1.0, 1.0, 1.0, 0.90],
-                border_bottom: [0.85, 0.90, 0.98, 0.42],
-                inner_glow: [1.0, 1.0, 1.0, 0.30],
-                shadow_alpha: 0.28,
-                divider: [0.15, 0.18, 0.24, 0.28],
-                dot_inactive: [0.15, 0.18, 0.24, 0.55],
-                dot_active: [0.08, 0.10, 0.14, 0.95],
-                tooltip_bg: [0.97, 0.98, 1.0, 0.82],
-                tooltip_border: [1.0, 1.0, 1.0, 0.92],
-                tooltip_text: [0.08, 0.09, 0.12, 1.0],
-                menu_bg: [0.96, 0.97, 1.0, 0.88],
-                menu_hover: [0.12, 0.45, 0.95, 0.22],
-                is_glass: 1.0,
-            },
-            ThemePreset::LiquidDark => ThemeColors {
-                bg: [0.08, 0.09, 0.12, 0.46],
-                bg_top: [0.22, 0.25, 0.32, 0.50],
-                border_top: [1.0, 1.0, 1.0, 0.44],
-                border_bottom: [1.0, 1.0, 1.0, 0.14],
-                inner_glow: [0.82, 0.90, 1.0, 0.18],
-                shadow_alpha: 0.48,
-                divider: [1.0, 1.0, 1.0, 0.24],
-                dot_inactive: [1.0, 1.0, 1.0, 0.48],
+            ThemePreset::LiquidGlass => ThemeColors {
+                bg: [0.80, 0.85, 0.94, 0.22],
+                bg_top: [0.96, 0.98, 1.0, 0.34],
+                border_top: [1.0, 1.0, 1.0, 0.82],
+                border_bottom: [0.86, 0.91, 0.98, 0.36],
+                inner_glow: [1.0, 1.0, 1.0, 0.26],
+                shadow_alpha: 0.34,
+                divider: [1.0, 1.0, 1.0, 0.34],
+                dot_inactive: [1.0, 1.0, 1.0, 0.56],
                 dot_active: [1.0, 1.0, 1.0, 0.96],
-                tooltip_bg: [0.10, 0.11, 0.15, 0.78],
-                tooltip_border: [1.0, 1.0, 1.0, 0.28],
-                tooltip_text: [0.96, 0.97, 1.0, 1.0],
-                menu_bg: [0.11, 0.12, 0.16, 0.86],
-                menu_hover: [1.0, 1.0, 1.0, 0.16],
+                tooltip_bg: [0.12, 0.14, 0.18, 0.78],
+                tooltip_border: [1.0, 1.0, 1.0, 0.32],
+                tooltip_text: [0.98, 0.98, 1.0, 1.0],
+                menu_bg: [0.12, 0.14, 0.18, 0.86],
+                menu_hover: [1.0, 1.0, 1.0, 0.18],
                 is_glass: 1.0,
             },
             ThemePreset::TotalDark => ThemeColors {

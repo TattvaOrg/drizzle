@@ -17,8 +17,7 @@
 - **Ultra-Low Memory Footprint**: Built directly on `smithay-client-toolkit`, `wayland-egl`, and OpenGL ES 2.0 (`glow`), avoiding heavy GUI toolkits or JavaScript runtimes.
 - **Seven Built-In Themes**:
   - `liquid` (Default: compositor-backed transparent dock for `lniri` `layer-rule` liquid-glass shaders)
-  - `liquid-light` (Ultraclear bright frosted glass with directional specular rim and inner edge refraction)
-  - `liquid-dark` (Ultraclear smoked dark glass with translucent rim highlight)
+  - `liquid-glass` (macOS-style adaptive refractive glass with specular meniscus and chromatic edge dispersion)
   - `blur` (Clean smooth blurred backdrop without edge lights)
   - `transparent` (`-n border` for pure transparent with no border, `-y border` for transparent with a 1px glass border)
   - `total-dark` (Solid deep obsidian matte dock)

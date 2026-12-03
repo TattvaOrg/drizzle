@@ -30,9 +30,9 @@ pub enum Commands {
     /// Run the Wayland dock daemon in the foreground
     Daemon,
 
-    /// Switch to pure transparent Liquid theme (or pass 'light' / 'dark')
+    /// Switch to pure transparent Liquid theme (or pass 'glass' for client-side Liquid Glass)
     Liquid {
-        #[arg(value_name = "VARIANT", help = "optional: light or dark")]
+        #[arg(value_name = "VARIANT", help = "optional: glass")]
         variant: Option<String>,
     },
 
@@ -56,7 +56,7 @@ pub enum Commands {
         side: String,
     },
 
-    /// Set theme by name (liquid, liquid-light, liquid-dark, blur, transparent, total-dark, total-light)
+    /// Set theme by name (liquid, liquid-glass, blur, transparent, total-dark, total-light)
     Theme {
         #[arg(value_name = "NAME")]
         name: String,
@@ -193,11 +193,10 @@ pub fn run() -> Result<(), String> {
         Commands::Liquid { variant } => {
             let theme = match variant.as_deref().map(|s| s.trim().to_ascii_lowercase()).as_deref() {
                 None => ThemePreset::Liquid,
-                Some("light" | "l") => ThemePreset::LiquidLight,
-                Some("dark" | "d") => ThemePreset::LiquidDark,
+                Some("glass" | "g" | "light" | "l" | "dark" | "d") => ThemePreset::LiquidGlass,
                 Some(other) => {
                     return Err(format!(
-                        "unknown liquid variant '{other}': omit for pure liquid, or use 'light' / 'dark'"
+                        "unknown liquid variant '{other}': omit for pure liquid, or use 'glass'"
                     ))
                 }
             };
@@ -240,7 +239,7 @@ pub fn run() -> Result<(), String> {
         Commands::Theme { name } => {
             let theme = ThemePreset::from_name(&name).ok_or_else(|| {
                 format!(
-                    "unknown theme '{name}': expected liquid, liquid-light, liquid-dark, blur, transparent, total-dark, or total-light"
+                    "unknown theme '{name}': expected liquid, liquid-glass, blur, transparent, total-dark, or total-light"
                 )
             })?;
             apply_theme(theme)
