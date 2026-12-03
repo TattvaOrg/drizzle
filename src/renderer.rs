@@ -299,6 +299,17 @@ impl Renderer {
         self.has_backdrop = true;
     }
 
+    pub fn has_backdrop(&self) -> bool {
+        self.has_backdrop
+    }
+
+    pub unsafe fn clear_backdrop(&mut self) {
+        if let Some(tex) = self.backdrop_tex.take() {
+            self.gl.delete_texture(tex);
+        }
+        self.has_backdrop = false;
+    }
+
     pub unsafe fn begin_frame(&self, width: i32, height: i32) {
         self.gl.viewport(0, 0, width, height);
         self.gl.clear_color(0.0, 0.0, 0.0, 0.0);
