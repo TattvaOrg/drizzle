@@ -36,6 +36,15 @@ impl DockPosition {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum BarAlignment {
+    #[default]
+    Center,
+    Start,
+    End,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ThemePreset {
@@ -217,6 +226,7 @@ pub struct BarConfig {
     pub filter: BarFilter,
     pub theme: ThemePreset,
     pub position: DockPosition,
+    pub alignment: BarAlignment,
     pub visibility: VisibilityMode,
     pub window_grouping: WindowGroupingMode,
     pub badge_color: String,
@@ -244,6 +254,7 @@ impl Default for BarConfig {
             filter: BarFilter::All,
             theme: ThemePreset::Liquid,
             position: DockPosition::Bottom,
+            alignment: BarAlignment::Center,
             visibility: VisibilityMode::AlwaysShow,
             window_grouping: WindowGroupingMode::Badge,
             badge_color: "#ef4444".to_string(),
@@ -269,6 +280,7 @@ impl Default for BarConfig {
 pub struct Config {
     pub theme: ThemePreset,
     pub position: DockPosition,
+    pub alignment: BarAlignment,
     pub visibility: VisibilityMode,
     pub window_grouping: WindowGroupingMode,
     pub badge_color: String,
@@ -294,6 +306,7 @@ impl Default for Config {
         Self {
             theme: ThemePreset::Liquid,
             position: DockPosition::Bottom,
+            alignment: BarAlignment::Center,
             visibility: VisibilityMode::AlwaysShow,
             window_grouping: WindowGroupingMode::Badge,
             badge_color: "#ef4444".to_string(),
@@ -325,6 +338,7 @@ impl Config {
             filter: self.bar_filter,
             theme: self.theme,
             position: self.position,
+            alignment: self.alignment,
             visibility: self.visibility,
             window_grouping: self.window_grouping,
             badge_color: self.badge_color.clone(),
@@ -356,6 +370,7 @@ impl Config {
             out.push(Config {
                 theme: bar.theme,
                 position: bar.position,
+                alignment: bar.alignment,
                 visibility: bar.visibility,
                 window_grouping: bar.window_grouping,
                 badge_color: bar.badge_color.clone(),

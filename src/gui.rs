@@ -1,7 +1,7 @@
 use crate::cli;
 use crate::config::{
-    parse_hex_color, BarConfig, BarFilter, Config, DockPosition, LiquidGlassParams, ThemePreset,
-    VisibilityMode, WindowGroupingMode,
+    parse_hex_color, BarAlignment, BarConfig, BarFilter, Config, DockPosition, LiquidGlassParams,
+    ThemePreset, VisibilityMode, WindowGroupingMode,
 };
 use crate::ipc::{self, IpcCommand};
 use adw::prelude::*;
@@ -192,6 +192,7 @@ fn sync_primary_from_bar0(cfg: &mut Config) {
     if let Some(b0) = cfg.bars.first() {
         cfg.theme = b0.theme;
         cfg.position = b0.position;
+        cfg.alignment = b0.alignment;
         cfg.visibility = b0.visibility;
         cfg.window_grouping = b0.window_grouping;
         cfg.badge_color = b0.badge_color.clone();
@@ -493,6 +494,51 @@ fn build_ui(app: &adw::Application) {
         theme_group.add(&row);
     }
 
+    let align_row = adw::ActionRow::builder()
+        .title("Bar Alignment")
+        .subtitle("Anchor position along the selected screen edge")
+        .build();
+    let align_dropdown = gtk4::DropDown::from_strings(&["Center", "Left", "Right"]);
+    align_dropdown.set_valign(gtk4::Align::Center);
+    align_row.add_suffix(&align_dropdown);
+    theme_group.add(&align_row);
+
+    let set_align_labels = |dd: &gtk4::DropDown, pos: DockPosition, align: BarAlignment| {
+        let labels = if pos.is_vertical() {
+            ["Center", "Top", "Bottom"]
+        } else {
+            ["Center", "Left", "Right"]
+        };
+        let model = gtk4::StringList::new(&labels);
+        dd.set_model(Some(&model));
+        let idx = match align {
+            BarAlignment::Center => 0,
+            BarAlignment::Start => 1,
+            BarAlignment::End => 2,
+        };
+        dd.set_selected(idx);
+    };
+
+    {
+        let cfg_c = cfg.clone();
+        let sel_c = selected_bar.clone();
+        let upd_c = updating.clone();
+        let toast_c = toast_overlay.clone();
+        align_dropdown.connect_selected_notify(move |dd| {
+            if upd_c.get() {
+                return;
+            }
+            let align = match dd.selected() {
+                1 => BarAlignment::Start,
+                2 => BarAlignment::End,
+                _ => BarAlignment::Center,
+            };
+            mutate_selected_bar(&cfg_c, &sel_c, &toast_c, "Saved alignment", |b| {
+                b.alignment = align;
+            });
+        });
+    }
+
     let solid_bg_group = adw::PreferencesGroup::builder()
         .title("Solid Background")
         .description("Choose a custom solid background color for the selected dock bar.")
@@ -666,10 +712,19 @@ fn build_ui(app: &adw::Application) {
         let sel_c = selected_bar.clone();
         let upd_c = updating.clone();
         let toast_c = toast_overlay.clone();
+        let align_dd_c = align_dropdown.clone();
         radio.connect_toggled(move |btn| {
             if upd_c.get() || !btn.is_active() {
                 return;
             }
+            let cur_align = {
+                let c = cfg_c.borrow();
+                let idx = sel_c.get().min(c.bars.len().saturating_sub(1));
+                c.bars.get(idx).map(|b| b.alignment).unwrap_or_default()
+            };
+            upd_c.set(true);
+            set_align_labels(&align_dd_c, pos, cur_align);
+            upd_c.set(false);
             mutate_selected_bar(&cfg_c, &sel_c, &toast_c, "Saved position", |b| {
                 b.position = pos;
             });
@@ -1272,6 +1327,7 @@ fn build_ui(app: &adw::Application) {
         let sel_c = selected_bar.clone();
         let upd_c = updating.clone();
         let theme_radios_c = theme_radios.clone();
+        let align_dd_c = align_dropdown.clone();
         let lg_group_c = liquid_glass_group.clone();
         let lg_ref_c = lg_refraction_scale.clone();
         let lg_disp_c = lg_dispersion_scale.clone();
@@ -1308,6 +1364,7 @@ fn build_ui(app: &adw::Application) {
                     r.set_active(true);
                 }
             }
+            set_align_labels(&align_dd_c, bar.position, bar.alignment);
             lg_group_c.set_visible(bar.theme == ThemePreset::LiquidGlass);
             lg_ref_c.set_value(bar.liquid_glass.refraction as f64);
             lg_disp_c.set_value(bar.liquid_glass.dispersion as f64);
