@@ -294,21 +294,6 @@ fn build_ui(app: &adw::Application) {
         scale
     };
 
-    let lg_presets_row = adw::ActionRow::builder()
-        .title("Style Presets")
-        .subtitle("One-click starting points")
-        .build();
-    let lg_presets_box = gtk4::Box::new(Orientation::Horizontal, 6);
-    lg_presets_box.set_valign(gtk4::Align::Center);
-    let lg_preset_clear_btn = gtk4::Button::with_label("macOS Clear");
-    let lg_preset_prism_btn = gtk4::Button::with_label("Crystal Prism");
-    let lg_preset_satin_btn = gtk4::Button::with_label("Frosted Satin");
-    lg_presets_box.append(&lg_preset_clear_btn);
-    lg_presets_box.append(&lg_preset_prism_btn);
-    lg_presets_box.append(&lg_preset_satin_btn);
-    lg_presets_row.add_suffix(&lg_presets_box);
-    liquid_glass_group.add(&lg_presets_row);
-
     let lg_refraction_scale = make_lg_slider(
         "Lens Refraction",
         "Curved edge warp & optical magnification",
@@ -378,7 +363,14 @@ fn build_ui(app: &adw::Application) {
     }
     liquid_glass_group.add(&lg_glass_icons_switch);
 
-    let wire_lg_preset = |btn: &gtk4::Button, preset_params: LiquidGlassParams, label: &'static str| {
+    let lg_reset_row = adw::ActionRow::builder()
+        .title("Reset Liquid Glass")
+        .subtitle("Restore balanced macOS-style defaults")
+        .build();
+    let lg_reset_btn = gtk4::Button::with_label("Reset Defaults");
+    lg_reset_btn.set_valign(gtk4::Align::Center);
+    lg_reset_row.add_suffix(&lg_reset_btn);
+    {
         let cfg_c = cfg.clone();
         let sel_c = selected_bar.clone();
         let upd_c = updating.clone();
@@ -390,33 +382,22 @@ fn build_ui(app: &adw::Application) {
         let r_rim = lg_rim_scale.clone();
         let r_round = lg_roundness_scale.clone();
         let sw_glass_icons = lg_glass_icons_switch.clone();
-        btn.connect_clicked(move |_| {
+        lg_reset_btn.connect_clicked(move |_| {
+            let def = LiquidGlassParams::default();
             upd_c.set(true);
-            r_ref.set_value(preset_params.refraction as f64);
-            r_disp.set_value(preset_params.dispersion as f64);
-            r_frost.set_value(preset_params.frost as f64);
-            r_tint.set_value(preset_params.tint as f64);
-            r_rim.set_value(preset_params.rim as f64);
-            r_round.set_value(preset_params.roundness as f64);
-            sw_glass_icons.set_active(preset_params.glass_icons);
+            r_ref.set_value(def.refraction as f64);
+            r_disp.set_value(def.dispersion as f64);
+            r_frost.set_value(def.frost as f64);
+            r_tint.set_value(def.tint as f64);
+            r_rim.set_value(def.rim as f64);
+            r_round.set_value(def.roundness as f64);
+            sw_glass_icons.set_active(def.glass_icons);
             upd_c.set(false);
-            mutate_selected_bar(&cfg_c, &sel_c, &toast_c, label, |b| {
-                b.liquid_glass = preset_params;
+            mutate_selected_bar(&cfg_c, &sel_c, &toast_c, "Reset Liquid Glass", |b| {
+                b.liquid_glass = def;
             });
         });
-    };
-    wire_lg_preset(&lg_preset_clear_btn, LiquidGlassParams::macos_clear(), "Applied macOS Clear");
-    wire_lg_preset(&lg_preset_prism_btn, LiquidGlassParams::crystal_prism(), "Applied Crystal Prism");
-    wire_lg_preset(&lg_preset_satin_btn, LiquidGlassParams::frosted_satin(), "Applied Frosted Satin");
-
-    let lg_reset_row = adw::ActionRow::builder()
-        .title("Reset Liquid Glass")
-        .subtitle("Restore balanced macOS-style defaults")
-        .build();
-    let lg_reset_btn = gtk4::Button::with_label("Reset Defaults");
-    lg_reset_btn.set_valign(gtk4::Align::Center);
-    lg_reset_row.add_suffix(&lg_reset_btn);
-    wire_lg_preset(&lg_reset_btn, LiquidGlassParams::default(), "Reset Liquid Glass");
+    }
     liquid_glass_group.add(&lg_reset_row);
 
     let mut theme_radios: Vec<(ThemePreset, gtk4::CheckButton)> = Vec::new();

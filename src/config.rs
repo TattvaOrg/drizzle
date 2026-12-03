@@ -194,8 +194,8 @@ pub struct LiquidGlassParams {
     pub glass_icons: bool,
 }
 
-impl LiquidGlassParams {
-    pub fn macos_clear() -> Self {
+impl Default for LiquidGlassParams {
+    fn default() -> Self {
         Self {
             refraction: 0.65,
             dispersion: 0.45,
@@ -205,36 +205,6 @@ impl LiquidGlassParams {
             roundness: 0.95,
             glass_icons: false,
         }
-    }
-
-    pub fn crystal_prism() -> Self {
-        Self {
-            refraction: 0.95,
-            dispersion: 0.85,
-            frost: 0.05,
-            tint: 0.15,
-            rim: 0.95,
-            roundness: 0.95,
-            glass_icons: false,
-        }
-    }
-
-    pub fn frosted_satin() -> Self {
-        Self {
-            refraction: 0.35,
-            dispersion: 0.20,
-            frost: 0.60,
-            tint: 0.38,
-            rim: 0.70,
-            roundness: 0.95,
-            glass_icons: false,
-        }
-    }
-}
-
-impl Default for LiquidGlassParams {
-    fn default() -> Self {
-        Self::macos_clear()
     }
 }
 
