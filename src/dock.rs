@@ -640,7 +640,7 @@ impl DockState {
             1.0
         };
         let pill_cross = self.config.icon_size * cross_scale + PILL_PAD_CROSS * 2.0;
-        let hidden_shift = pill_cross + self.config.bottom_margin - 2.0;
+        let hidden_shift = pill_cross + self.config.bottom_margin - 6.0;
         let slide = self.hide_spring.value * hidden_shift;
         (self.config.bottom_margin - slide).round() as i32
     }
@@ -1330,24 +1330,46 @@ impl DockState {
             );
         }
 
+        let strip = 8;
         if self.hide_spring.value > 0.85 {
-            let strip = 4;
-            let len = (self.pill_length_smoothed + 40.0).max(240.0) as i32;
+            let len = (self.pill_rect[2].max(self.pill_rect[3]).max(self.pill_length_smoothed) + 40.0).max(240.0) as i32;
             return match self.config.position {
-                DockPosition::Bottom => (
-                    ((self.surface_width as i32 - len) / 2).max(0),
-                    (self.surface_height as i32 - strip).max(0),
-                    len,
-                    strip,
-                ),
-                DockPosition::Top => (((self.surface_width as i32 - len) / 2).max(0), 0, len, strip),
-                DockPosition::Left => (0, ((self.surface_height as i32 - len) / 2).max(0), strip, len),
-                DockPosition::Right => (
-                    (self.surface_width as i32 - strip).max(0),
-                    ((self.surface_height as i32 - len) / 2).max(0),
-                    strip,
-                    len,
-                ),
+                DockPosition::Bottom => {
+                    let max_x = (self.surface_width as i32 - len).max(0);
+                    let x = match self.config.alignment {
+                        BarAlignment::Start => 0,
+                        BarAlignment::End => max_x,
+                        BarAlignment::Center => (self.pill_rect[0] as i32 - 20).clamp(0, max_x),
+                    };
+                    (x, (self.surface_height as i32 - strip).max(0), len, strip)
+                }
+                DockPosition::Top => {
+                    let max_x = (self.surface_width as i32 - len).max(0);
+                    let x = match self.config.alignment {
+                        BarAlignment::Start => 0,
+                        BarAlignment::End => max_x,
+                        BarAlignment::Center => (self.pill_rect[0] as i32 - 20).clamp(0, max_x),
+                    };
+                    (x, 0, len, strip)
+                }
+                DockPosition::Left => {
+                    let max_y = (self.surface_height as i32 - len).max(0);
+                    let y = match self.config.alignment {
+                        BarAlignment::Start => 0,
+                        BarAlignment::End => max_y,
+                        BarAlignment::Center => (self.pill_rect[1] as i32 - 20).clamp(0, max_y),
+                    };
+                    (0, y, strip, len)
+                }
+                DockPosition::Right => {
+                    let max_y = (self.surface_height as i32 - len).max(0);
+                    let y = match self.config.alignment {
+                        BarAlignment::Start => 0,
+                        BarAlignment::End => max_y,
+                        BarAlignment::Center => (self.pill_rect[1] as i32 - 20).clamp(0, max_y),
+                    };
+                    ((self.surface_width as i32 - strip).max(0), y, strip, len)
+                }
             };
         }
 
@@ -1359,27 +1381,29 @@ impl DockState {
         match self.config.position {
             DockPosition::Bottom => {
                 let x = (self.pill_rect[0] - 12.0).max(0.0) as i32;
-                let y = (self.pill_rect[1] - extra).max(0.0) as i32;
+                let y = ((self.pill_rect[1] - extra).max(0.0) as i32)
+                    .min((self.surface_height as i32 - strip).max(0));
                 let w = (self.pill_rect[2] + 24.0).max(40.0) as i32;
-                let h = (self.surface_height as i32 - y).max(20);
+                let h = (self.surface_height as i32 - y).max(strip);
                 (x, y, w, h)
             }
             DockPosition::Top => {
                 let x = (self.pill_rect[0] - 12.0).max(0.0) as i32;
                 let w = (self.pill_rect[2] + 24.0).max(40.0) as i32;
-                let h = (self.pill_rect[1] + self.pill_rect[3] + extra) as i32;
-                (x, 0, w, h.max(20))
+                let h = ((self.pill_rect[1] + self.pill_rect[3] + extra) as i32).max(strip);
+                (x, 0, w, h)
             }
             DockPosition::Left => {
                 let y = (self.pill_rect[1] - 12.0).max(0.0) as i32;
                 let h = (self.pill_rect[3] + 24.0).max(40.0) as i32;
-                let w = (self.pill_rect[0] + self.pill_rect[2] + extra) as i32;
-                (0, y, w.max(20), h)
+                let w = ((self.pill_rect[0] + self.pill_rect[2] + extra) as i32).max(strip);
+                (0, y, w, h)
             }
             DockPosition::Right => {
-                let x = (self.pill_rect[0] - extra).max(0.0) as i32;
+                let x = ((self.pill_rect[0] - extra).max(0.0) as i32)
+                    .min((self.surface_width as i32 - strip).max(0));
                 let y = (self.pill_rect[1] - 12.0).max(0.0) as i32;
-                let w = (self.surface_width as i32 - x).max(20);
+                let w = (self.surface_width as i32 - x).max(strip);
                 let h = (self.pill_rect[3] + 24.0).max(40.0) as i32;
                 (x, y, w, h)
             }
