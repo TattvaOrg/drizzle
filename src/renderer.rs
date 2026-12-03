@@ -264,7 +264,8 @@ void main() {
     float avg_luma = (l_r + l_l + l_u + l_d) * 0.25;
     float edge = clamp(abs(luma - avg_luma) * 3.2, 0.0, 1.0);
 
-    float glyph_strength = smoothstep(0.10, 0.90, luma * 0.85 + edge * 0.55);
+    float base_luma = (u_glass_icon > 1.5) ? (1.0 - luma) : luma;
+    float glyph_strength = smoothstep(0.10, 0.90, base_luma * 0.85 + edge * 0.55);
     float glyph_alpha = c.a * clamp(glyph_strength * 0.94, 0.0, 0.95);
     vec3 glyph_rgb = vec3(0.93, 0.95, 0.98) * (0.82 + 0.18 * (1.0 - ny));
 
@@ -486,7 +487,7 @@ impl Renderer {
         tex: glow::Texture,
         tint: [f32; 4],
     ) {
-        self.draw_texture_inner(viewport, rect, tex, tint, false);
+        self.draw_texture_inner(viewport, rect, tex, tint, 0.0);
     }
 
     pub unsafe fn draw_glass_icon(
@@ -495,8 +496,15 @@ impl Renderer {
         rect: [f32; 4],
         tex: glow::Texture,
         tint: [f32; 4],
+        inverse: bool,
     ) {
-        self.draw_texture_inner(viewport, rect, tex, tint, true);
+        self.draw_texture_inner(
+            viewport,
+            rect,
+            tex,
+            tint,
+            if inverse { 2.0 } else { 1.0 },
+        );
     }
 
     unsafe fn draw_texture_inner(
@@ -505,7 +513,7 @@ impl Renderer {
         rect: [f32; 4],
         tex: glow::Texture,
         tint: [f32; 4],
-        glass_icon: bool,
+        glass_icon_mode: f32,
     ) {
         self.gl.use_program(Some(self.tex_prog));
         self.bind_quad(self.tex_prog);
@@ -513,11 +521,7 @@ impl Renderer {
         self.uniform_4f(self.tex_prog, "u_rect", rect);
         self.uniform_2f(self.tex_prog, "u_size", rect[2], rect[3]);
         self.uniform_4f(self.tex_prog, "u_tint", tint);
-        self.uniform_1f(
-            self.tex_prog,
-            "u_glass_icon",
-            if glass_icon { 1.0 } else { 0.0 },
-        );
+        self.uniform_1f(self.tex_prog, "u_glass_icon", glass_icon_mode);
         self.gl.active_texture(glow::TEXTURE0);
         self.gl.bind_texture(glow::TEXTURE_2D, Some(tex));
         if let Some(loc) = self.gl.get_uniform_location(self.tex_prog, "u_tex") {

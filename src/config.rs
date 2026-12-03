@@ -2,6 +2,15 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum GlassIconMode {
+    #[default]
+    Off,
+    Normal,
+    Inverse,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum DockPosition {
@@ -207,8 +216,6 @@ pub struct LiquidGlassParams {
     pub rim: f32,
     /// Corner roundness (0.0 = rounded rectangle, 1.0 = full capsule pill)
     pub roundness: f32,
-    /// Render app icons as monochrome glass squircles on the GPU (0 new PNGs)
-    pub glass_icons: bool,
 }
 
 impl Default for LiquidGlassParams {
@@ -220,7 +227,6 @@ impl Default for LiquidGlassParams {
             tint: 0.28,
             rim: 0.85,
             roundness: 0.95,
-            glass_icons: false,
         }
     }
 }
@@ -252,6 +258,7 @@ pub struct BarConfig {
     pub bottom_margin: f32,
     pub icon_spacing: f32,
     pub liquid_glass: LiquidGlassParams,
+    pub glass_icon_mode: GlassIconMode,
     pub applets: Vec<AppletKind>,
     pub pinned_apps: Vec<String>,
 }
@@ -283,6 +290,7 @@ impl Default for BarConfig {
             bottom_margin: 10.0,
             icon_spacing: 10.0,
             liquid_glass: LiquidGlassParams::default(),
+            glass_icon_mode: GlassIconMode::Off,
             applets: Vec::new(),
             pinned_apps: Vec::new(),
         }
@@ -313,6 +321,7 @@ pub struct Config {
     pub bottom_margin: f32,
     pub icon_spacing: f32,
     pub liquid_glass: LiquidGlassParams,
+    pub glass_icon_mode: GlassIconMode,
     pub applets: Vec<AppletKind>,
     pub pinned_apps: Vec<String>,
     pub bars: Vec<BarConfig>,
@@ -342,6 +351,7 @@ impl Default for Config {
             bottom_margin: 10.0,
             icon_spacing: 10.0,
             liquid_glass: LiquidGlassParams::default(),
+            glass_icon_mode: GlassIconMode::Off,
             applets: Vec::new(),
             pinned_apps: Vec::new(),
             bars: Vec::new(),
@@ -376,6 +386,7 @@ impl Config {
             bottom_margin: self.bottom_margin,
             icon_spacing: self.icon_spacing,
             liquid_glass: self.liquid_glass,
+            glass_icon_mode: self.glass_icon_mode,
             applets: self.applets.clone(),
             pinned_apps: self.pinned_apps.clone(),
         }
@@ -412,6 +423,7 @@ impl Config {
                 bottom_margin: bar.bottom_margin,
                 icon_spacing: bar.icon_spacing,
                 liquid_glass: bar.liquid_glass,
+                glass_icon_mode: bar.glass_icon_mode,
                 applets: bar.applets.clone(),
                 pinned_apps: bar.pinned_apps.clone(),
                 bars: Vec::new(),

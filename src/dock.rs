@@ -1,7 +1,7 @@
 use crate::animation::{damp, gaussian_magnify, launch_bounce_offset, Spring};
 use crate::config::{
-    parse_hex_color, AppletKind, BarAlignment, BarFilter, Config, DockPosition, LiquidGlassParams,
-    ThemePreset, VisibilityMode, WindowGroupingMode,
+    parse_hex_color, AppletKind, BarAlignment, BarFilter, Config, DockPosition, GlassIconMode,
+    LiquidGlassParams, ThemePreset, VisibilityMode, WindowGroupingMode,
 };
 use crate::desktop::DesktopIndex;
 use crate::icons::{IconImage, IconLoader};
@@ -1443,22 +1443,27 @@ impl DockState {
             let w = icon_size * item.scale;
             if let Some(img) = self.loaded_icons.get(&item.icon_key) {
                 let tex = renderer.ensure_icon_texture(&item.icon_key, img);
-                if self.config.theme == ThemePreset::LiquidGlass
-                    && self.config.liquid_glass.glass_icons
-                {
-                    renderer.draw_glass_icon(
+                match self.config.glass_icon_mode {
+                    GlassIconMode::Off => renderer.draw_texture(
                         vp,
                         [item.draw_x, item.draw_y, w, w],
                         tex,
                         [1.0, 1.0, 1.0, 1.0],
-                    );
-                } else {
-                    renderer.draw_texture(
+                    ),
+                    GlassIconMode::Normal => renderer.draw_glass_icon(
                         vp,
                         [item.draw_x, item.draw_y, w, w],
                         tex,
                         [1.0, 1.0, 1.0, 1.0],
-                    );
+                        false,
+                    ),
+                    GlassIconMode::Inverse => renderer.draw_glass_icon(
+                        vp,
+                        [item.draw_x, item.draw_y, w, w],
+                        tex,
+                        [1.0, 1.0, 1.0, 1.0],
+                        true,
+                    ),
                 }
             }
 
