@@ -218,12 +218,62 @@ void main() {
 const TEX_FRAG_SRC: &str = r#"#version 100
 precision mediump float;
 varying vec2 v_uv;
+varying vec2 v_local;
 uniform sampler2D u_tex;
 uniform vec4 u_tint;
+uniform vec2 u_size;
+uniform float u_glass_icon;
+
+float sd_round_box(vec2 p, vec2 b, float r) {
+    vec2 q = abs(p) - b + vec2(r);
+    return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
+}
 
 void main() {
-    vec4 c = texture2D(u_tex, v_uv);
-    gl_FragColor = vec4(c.rgb * u_tint.rgb, c.a * u_tint.a);
+    if (u_glass_icon < 0.5) {
+        vec4 c = texture2D(u_tex, v_uv);
+        gl_FragColor = vec4(c.rgb * u_tint.rgb, c.a * u_tint.a);
+        return;
+    }
+
+    // Squircle glass tile SDF
+    float r = min(u_size.x, u_size.y) * 0.22;
+    float d = sd_round_box(v_local - u_size * 0.5, u_size * 0.5 - vec2(0.75), r);
+    float tile_mask = smoothstep(0.75, -0.75, d);
+    float rim = smoothstep(-1.5, -0.4, d) * (1.0 - smoothstep(-0.2, 0.7, d));
+    float ny = clamp(v_uv.y, 0.0, 1.0);
+
+    // Translucent glass squircle tile + crisp specular rim
+    vec3 tile_rgb = mix(vec3(0.95, 0.96, 1.0), vec3(0.78, 0.80, 0.86), ny);
+    float tile_alpha = mix(0.18, 0.09, ny);
+    float rim_alpha = mix(0.46, 0.16, ny) * rim;
+
+    // Sample slightly inset icon texture for monochrome silver/white glyph extraction
+    vec2 icon_uv = (v_uv - 0.5) * 1.12 + 0.5;
+    float in_bounds = step(0.0, icon_uv.x) * step(icon_uv.x, 1.0)
+                    * step(0.0, icon_uv.y) * step(icon_uv.y, 1.0);
+    vec2 clamped_uv = clamp(icon_uv, 0.002, 0.998);
+    vec4 c = texture2D(u_tex, clamped_uv) * in_bounds;
+
+    float luma = dot(c.rgb, vec3(0.299, 0.587, 0.114));
+    float step_uv = 0.024;
+    float l_r = dot(texture2D(u_tex, clamp(clamped_uv + vec2( step_uv, 0.0), 0.002, 0.998)).rgb, vec3(0.299, 0.587, 0.114));
+    float l_l = dot(texture2D(u_tex, clamp(clamped_uv + vec2(-step_uv, 0.0), 0.002, 0.998)).rgb, vec3(0.299, 0.587, 0.114));
+    float l_u = dot(texture2D(u_tex, clamp(clamped_uv + vec2(0.0,  step_uv), 0.002, 0.998)).rgb, vec3(0.299, 0.587, 0.114));
+    float l_d = dot(texture2D(u_tex, clamp(clamped_uv + vec2(0.0, -step_uv), 0.002, 0.998)).rgb, vec3(0.299, 0.587, 0.114));
+    float avg_luma = (l_r + l_l + l_u + l_d) * 0.25;
+    float edge = clamp(abs(luma - avg_luma) * 3.2, 0.0, 1.0);
+
+    float glyph_strength = smoothstep(0.10, 0.90, luma * 0.85 + edge * 0.55);
+    float glyph_alpha = c.a * clamp(glyph_strength * 0.94, 0.0, 0.95);
+    vec3 glyph_rgb = vec3(0.93, 0.95, 0.98) * (0.82 + 0.18 * (1.0 - ny));
+
+    vec3 out_rgb = mix(tile_rgb, glyph_rgb, glyph_alpha);
+    float out_alpha = max(tile_alpha, glyph_alpha);
+    out_rgb = mix(out_rgb, vec3(1.0), rim_alpha);
+    out_alpha = max(out_alpha, rim_alpha);
+
+    gl_FragColor = vec4(out_rgb * u_tint.rgb, out_alpha * tile_mask * u_tint.a);
 }
 "#;
 
@@ -436,11 +486,38 @@ impl Renderer {
         tex: glow::Texture,
         tint: [f32; 4],
     ) {
+        self.draw_texture_inner(viewport, rect, tex, tint, false);
+    }
+
+    pub unsafe fn draw_glass_icon(
+        &self,
+        viewport: (f32, f32),
+        rect: [f32; 4],
+        tex: glow::Texture,
+        tint: [f32; 4],
+    ) {
+        self.draw_texture_inner(viewport, rect, tex, tint, true);
+    }
+
+    unsafe fn draw_texture_inner(
+        &self,
+        viewport: (f32, f32),
+        rect: [f32; 4],
+        tex: glow::Texture,
+        tint: [f32; 4],
+        glass_icon: bool,
+    ) {
         self.gl.use_program(Some(self.tex_prog));
         self.bind_quad(self.tex_prog);
         self.uniform_2f(self.tex_prog, "u_viewport", viewport.0, viewport.1);
         self.uniform_4f(self.tex_prog, "u_rect", rect);
+        self.uniform_2f(self.tex_prog, "u_size", rect[2], rect[3]);
         self.uniform_4f(self.tex_prog, "u_tint", tint);
+        self.uniform_1f(
+            self.tex_prog,
+            "u_glass_icon",
+            if glass_icon { 1.0 } else { 0.0 },
+        );
         self.gl.active_texture(glow::TEXTURE0);
         self.gl.bind_texture(glow::TEXTURE_2D, Some(tex));
         if let Some(loc) = self.gl.get_uniform_location(self.tex_prog, "u_tex") {

@@ -23,7 +23,7 @@ const SVG_PENCIL: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 
 const SVG_TRASH: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg>"##;
 const SVG_REMOVE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>"##;
 const SVG_ADD: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>"##;
-const SVG_APP_ICON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="d" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#1e293b"/><stop offset="100%" stop-color="#0f172a"/></linearGradient></defs><rect x="4" y="4" width="56" height="56" rx="15" fill="url(#d)" stroke="#ffffff" stroke-opacity="0.16" stroke-width="1.5"/><rect x="11" y="38" width="42" height="14" rx="7" fill="#ffffff" fill-opacity="0.18" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1.2"/><rect x="17" y="41.5" width="7" height="7" rx="2.2" fill="#ffffff" fill-opacity="0.92"/><rect x="28.5" y="40.5" width="7" height="8" rx="2.2" fill="#60a5fa"/><rect x="40" y="41.5" width="7" height="7" rx="2.2" fill="#ffffff" fill-opacity="0.92"/></svg>"##;
+const SVG_APP_ICON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="tile" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#f8fbff"/><stop offset="55%" stop-color="#e5f0ff"/><stop offset="100%" stop-color="#cddff8"/></linearGradient><linearGradient id="sky" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#7dd3fc"/><stop offset="50%" stop-color="#38bdf8"/><stop offset="100%" stop-color="#0284c7"/></linearGradient><linearGradient id="mid" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#2563eb"/><stop offset="100%" stop-color="#1d4ed8"/></linearGradient><linearGradient id="navy" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#1e3a8a"/><stop offset="100%" stop-color="#0f172a"/></linearGradient><clipPath id="dclip"><path d="M 19 14 L 31 14 C 44 14 50 22 50 32 C 50 42 44 50 31 50 L 19 50 Q 15 50 15 46 L 15 18 Q 15 14 19 14 Z"/></clipPath></defs><rect x="3" y="3" width="58" height="58" rx="15" fill="url(#tile)" stroke="#ffffff" stroke-opacity="0.9" stroke-width="1.5"/><rect x="4.5" y="4.5" width="55" height="55" rx="13.5" fill="none" stroke="#93c5fd" stroke-opacity="0.32" stroke-width="1"/><g clip-path="url(#dclip)"><rect x="14" y="13" width="38" height="38" fill="url(#sky)"/><path d="M 14 31 C 21 24, 29 28, 36 35 C 41 40, 47 41, 52 36 L 52 52 L 14 52 Z" fill="url(#mid)"/><path d="M 14 39 C 20 32, 26 37, 33 44 C 39 49, 46 50, 52 43 L 52 52 L 14 52 Z" fill="url(#navy)"/></g></svg>"##;
 
 fn theme_preview_svg(preset: ThemePreset) -> &'static str {
     match preset {
@@ -115,9 +115,56 @@ fn register_custom_icons() {
     let _ = std::fs::write(actions.join("drizzle-system-symbolic.svg"), SVG_SYSTEM);
     let _ = std::fs::write(apps.join("drizzle.svg"), SVG_APP_ICON);
 
+    // Also update standard XDG hicolor icon so the dock & launcher immediately pick up the logo
+    if let Some(data_home) = dirs::data_dir() {
+        let user_apps = data_home.join("icons/hicolor/scalable/apps");
+        if std::fs::create_dir_all(&user_apps).is_ok() {
+            let _ = std::fs::write(user_apps.join("drizzle.svg"), SVG_APP_ICON);
+        }
+    }
+
     if let Some(display) = gdk::Display::default() {
         let theme = gtk4::IconTheme::for_display(&display);
         theme.add_search_path(&base);
+    }
+}
+
+fn install_ui_css() {
+    let css = r#"
+        .drizzle-sidebar {
+            background-color: alpha(@window_fg_color, 0.025);
+        }
+        .drizzle-brand {
+            padding: 12px 14px 10px 14px;
+            margin: 6px 8px 4px 8px;
+            border-radius: 12px;
+            background-color: alpha(@window_fg_color, 0.04);
+        }
+        .drizzle-sidebar list.navigation-sidebar row {
+            border-radius: 10px;
+            margin: 2px 8px;
+            padding: 2px 4px;
+        }
+        .drizzle-preview {
+            border-radius: 8px;
+            border: 1px solid alpha(@window_fg_color, 0.14);
+        }
+        .drizzle-status-pill {
+            padding: 6px 10px;
+            margin: 8px 10px 10px 10px;
+            border-radius: 999px;
+            background-color: alpha(@window_fg_color, 0.05);
+            font-size: 12px;
+        }
+    "#;
+    let provider = gtk4::CssProvider::new();
+    provider.load_from_data(css);
+    if let Some(display) = gdk::Display::default() {
+        gtk4::style_context_add_provider_for_display(
+            &display,
+            &provider,
+            gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
     }
 }
 
@@ -126,6 +173,7 @@ pub fn run_gui() -> Result<(), String> {
 
     app.connect_activate(|app| {
         adw::StyleManager::default().set_color_scheme(adw::ColorScheme::Default);
+        install_ui_css();
         register_custom_icons();
         build_ui(app);
     });
@@ -294,21 +342,6 @@ fn build_ui(app: &adw::Application) {
         scale
     };
 
-    let lg_presets_row = adw::ActionRow::builder()
-        .title("Style Presets")
-        .subtitle("One-click starting points")
-        .build();
-    let lg_presets_box = gtk4::Box::new(Orientation::Horizontal, 6);
-    lg_presets_box.set_valign(gtk4::Align::Center);
-    let lg_preset_clear_btn = gtk4::Button::with_label("macOS Clear");
-    let lg_preset_prism_btn = gtk4::Button::with_label("Crystal Prism");
-    let lg_preset_satin_btn = gtk4::Button::with_label("Frosted Satin");
-    lg_presets_box.append(&lg_preset_clear_btn);
-    lg_presets_box.append(&lg_preset_prism_btn);
-    lg_presets_box.append(&lg_preset_satin_btn);
-    lg_presets_row.add_suffix(&lg_presets_box);
-    liquid_glass_group.add(&lg_presets_row);
-
     let lg_refraction_scale = make_lg_slider(
         "Lens Refraction",
         "Curved edge warp & optical magnification",
@@ -340,7 +373,52 @@ fn build_ui(app: &adw::Application) {
         |g, v| g.roundness = v,
     );
 
-    let wire_lg_preset = |btn: &gtk4::Button, preset_params: LiquidGlassParams, label: &'static str| {
+    let lg_glass_icons_switch = adw::SwitchRow::builder()
+        .title("Monochrome Glass Icons")
+        .subtitle("Render app icons as translucent silver-glass squircles (0 new PNGs)")
+        .build();
+    {
+        let cfg_c = cfg.clone();
+        let sel_c = selected_bar.clone();
+        let upd_c = updating.clone();
+        let toast_c = toast_overlay.clone();
+        lg_glass_icons_switch.connect_active_notify(move |sw| {
+            if upd_c.get() {
+                return;
+            }
+            let enabled = sw.is_active();
+            let bar_index = {
+                let mut c = cfg_c.borrow_mut();
+                ensure_bars_populated(&mut c);
+                let idx = sel_c.get().min(c.bars.len().saturating_sub(1));
+                if let Some(b) = c.bars.get_mut(idx) {
+                    b.liquid_glass.glass_icons = enabled;
+                }
+                sync_primary_from_bar0(&mut c);
+                let _ = c.save();
+                idx
+            };
+            let params = cfg_c
+                .borrow()
+                .bars
+                .get(bar_index)
+                .map(|b| b.liquid_glass)
+                .unwrap_or_default();
+            if ipc::send_command(&IpcCommand::SetLiquidGlass { bar_index, params }).is_err() {
+                toast_c.add_toast(adw::Toast::new("Saved glass icons setting"));
+            }
+        });
+    }
+    liquid_glass_group.add(&lg_glass_icons_switch);
+
+    let lg_reset_row = adw::ActionRow::builder()
+        .title("Reset Liquid Glass")
+        .subtitle("Restore balanced macOS-style defaults")
+        .build();
+    let lg_reset_btn = gtk4::Button::with_label("Reset Defaults");
+    lg_reset_btn.set_valign(gtk4::Align::Center);
+    lg_reset_row.add_suffix(&lg_reset_btn);
+    {
         let cfg_c = cfg.clone();
         let sel_c = selected_bar.clone();
         let upd_c = updating.clone();
@@ -351,32 +429,23 @@ fn build_ui(app: &adw::Application) {
         let r_tint = lg_tint_scale.clone();
         let r_rim = lg_rim_scale.clone();
         let r_round = lg_roundness_scale.clone();
-        btn.connect_clicked(move |_| {
+        let sw_glass_icons = lg_glass_icons_switch.clone();
+        lg_reset_btn.connect_clicked(move |_| {
+            let def = LiquidGlassParams::default();
             upd_c.set(true);
-            r_ref.set_value(preset_params.refraction as f64);
-            r_disp.set_value(preset_params.dispersion as f64);
-            r_frost.set_value(preset_params.frost as f64);
-            r_tint.set_value(preset_params.tint as f64);
-            r_rim.set_value(preset_params.rim as f64);
-            r_round.set_value(preset_params.roundness as f64);
+            r_ref.set_value(def.refraction as f64);
+            r_disp.set_value(def.dispersion as f64);
+            r_frost.set_value(def.frost as f64);
+            r_tint.set_value(def.tint as f64);
+            r_rim.set_value(def.rim as f64);
+            r_round.set_value(def.roundness as f64);
+            sw_glass_icons.set_active(def.glass_icons);
             upd_c.set(false);
-            mutate_selected_bar(&cfg_c, &sel_c, &toast_c, label, |b| {
-                b.liquid_glass = preset_params;
+            mutate_selected_bar(&cfg_c, &sel_c, &toast_c, "Reset Liquid Glass", |b| {
+                b.liquid_glass = def;
             });
         });
-    };
-    wire_lg_preset(&lg_preset_clear_btn, LiquidGlassParams::macos_clear(), "Applied macOS Clear");
-    wire_lg_preset(&lg_preset_prism_btn, LiquidGlassParams::crystal_prism(), "Applied Crystal Prism");
-    wire_lg_preset(&lg_preset_satin_btn, LiquidGlassParams::frosted_satin(), "Applied Frosted Satin");
-
-    let lg_reset_row = adw::ActionRow::builder()
-        .title("Reset Liquid Glass")
-        .subtitle("Restore balanced macOS-style defaults")
-        .build();
-    let lg_reset_btn = gtk4::Button::with_label("Reset Defaults");
-    lg_reset_btn.set_valign(gtk4::Align::Center);
-    lg_reset_row.add_suffix(&lg_reset_btn);
-    wire_lg_preset(&lg_reset_btn, LiquidGlassParams::default(), "Reset Liquid Glass");
+    }
     liquid_glass_group.add(&lg_reset_row);
 
     let mut theme_radios: Vec<(ThemePreset, gtk4::CheckButton)> = Vec::new();
@@ -387,8 +456,9 @@ fn build_ui(app: &adw::Application) {
             .subtitle(subtitle)
             .activatable(true)
             .build();
-        let preview = svg_image(theme_preview_svg(preset), 48, 28, None);
-        preview.set_pixel_size(44);
+        let preview = svg_image(theme_preview_svg(preset), 52, 32, None);
+        preview.set_pixel_size(48);
+        preview.add_css_class("drizzle-preview");
         row.add_prefix(&preview);
 
         let radio = gtk4::CheckButton::new();
@@ -1101,8 +1171,53 @@ fn build_ui(app: &adw::Application) {
 
     let sidebar_scroll = gtk4::ScrolledWindow::builder()
         .hscrollbar_policy(gtk4::PolicyType::Never)
+        .vexpand(true)
         .child(&sidebar_list)
         .build();
+
+    let brand_box = gtk4::Box::new(Orientation::Horizontal, 10);
+    brand_box.add_css_class("drizzle-brand");
+    let brand_icon = svg_image(SVG_APP_ICON, 34, 34, None);
+    brand_icon.set_pixel_size(34);
+    let brand_text = gtk4::Box::new(Orientation::Vertical, 1);
+    brand_text.set_valign(gtk4::Align::Center);
+    let brand_title = gtk4::Label::new(Some("Drizzle"));
+    brand_title.set_xalign(0.0);
+    brand_title.add_css_class("heading");
+    let brand_sub = gtk4::Label::new(Some("Liquid Glass Dock"));
+    brand_sub.set_xalign(0.0);
+    brand_sub.add_css_class("dim-label");
+    brand_sub.add_css_class("caption");
+    brand_text.append(&brand_title);
+    brand_text.append(&brand_sub);
+    brand_box.append(&brand_icon);
+    brand_box.append(&brand_text);
+
+    let daemon_running = ipc::send_command(&IpcCommand::Status).is_ok();
+    let status_pill = gtk4::Box::new(Orientation::Horizontal, 6);
+    status_pill.add_css_class("drizzle-status-pill");
+    status_pill.set_halign(gtk4::Align::Center);
+    let status_dot = gtk4::Label::new(Some("●"));
+    if daemon_running {
+        status_dot.add_css_class("success");
+    } else {
+        status_dot.add_css_class("dim-label");
+    }
+    let status_lbl = gtk4::Label::new(Some(if daemon_running {
+        "Daemon Running"
+    } else {
+        "Daemon Stopped"
+    }));
+    status_lbl.add_css_class("dim-label");
+    status_pill.append(&status_dot);
+    status_pill.append(&status_lbl);
+
+    let sidebar_pane = gtk4::Box::new(Orientation::Vertical, 4);
+    sidebar_pane.add_css_class("drizzle-sidebar");
+    sidebar_pane.set_size_request(204, -1);
+    sidebar_pane.append(&brand_box);
+    sidebar_pane.append(&sidebar_scroll);
+    sidebar_pane.append(&status_pill);
 
     // ------------------------------------------------------------------
     // Top HeaderBar: Bar Selector DropDown (+ Add New Bar) + Rename Pencil + Delete
@@ -1164,6 +1279,7 @@ fn build_ui(app: &adw::Application) {
         let lg_tint_c = lg_tint_scale.clone();
         let lg_rim_c = lg_rim_scale.clone();
         let lg_round_c = lg_roundness_scale.clone();
+        let lg_glass_icons_c = lg_glass_icons_switch.clone();
         let custom_bg_switch_c = custom_bg_switch.clone();
         let bg_color_btn_c = bg_color_btn.clone();
         let border_row_c = border_row.clone();
@@ -1199,6 +1315,7 @@ fn build_ui(app: &adw::Application) {
             lg_tint_c.set_value(bar.liquid_glass.tint as f64);
             lg_rim_c.set_value(bar.liquid_glass.rim as f64);
             lg_round_c.set_value(bar.liquid_glass.roundness as f64);
+            lg_glass_icons_c.set_active(bar.liquid_glass.glass_icons);
             border_row_c.set_active(bar.transparent_border);
             custom_bg_switch_c.set_active(bar.custom_bg_enabled);
             let bg_rgba = parse_hex_color(&bar.custom_bg_color).unwrap_or([0.09, 0.09, 0.11, 1.0]);
@@ -1372,7 +1489,7 @@ fn build_ui(app: &adw::Application) {
         .build();
 
     let body_paned = gtk4::Box::new(Orientation::Horizontal, 0);
-    body_paned.append(&sidebar_scroll);
+    body_paned.append(&sidebar_pane);
     body_paned.append(&gtk4::Separator::new(Orientation::Vertical));
     body_paned.append(&stack);
 
@@ -1385,8 +1502,8 @@ fn build_ui(app: &adw::Application) {
         .application(app)
         .title("Drizzle Settings")
         .icon_name("drizzle")
-        .default_width(760)
-        .default_height(560)
+        .default_width(820)
+        .default_height(600)
         .content(&toast_overlay)
         .build();
 
