@@ -1,7 +1,7 @@
 use crate::cli;
 use crate::config::{
     parse_hex_color, AppletKind, BarAlignment, BarConfig, BarFilter, Config, DockPosition,
-    LiquidGlassParams, ThemePreset, VisibilityMode, WindowGroupingMode,
+    GlassIconMode, LiquidGlassParams, ThemePreset, VisibilityMode, WindowGroupingMode,
 };
 use crate::ipc::{self, IpcCommand};
 use adw::prelude::*;
@@ -213,6 +213,7 @@ fn sync_primary_from_bar0(cfg: &mut Config) {
         cfg.bottom_margin = b0.bottom_margin;
         cfg.icon_spacing = b0.icon_spacing;
         cfg.liquid_glass = b0.liquid_glass;
+        cfg.glass_icon_mode = b0.glass_icon_mode;
         cfg.applets = b0.applets.clone();
         cfg.pinned_apps = b0.pinned_apps.clone();
     }
@@ -377,44 +378,6 @@ fn build_ui(app: &adw::Application) {
         |g, v| g.roundness = v,
     );
 
-    let lg_glass_icons_switch = adw::SwitchRow::builder()
-        .title("Monochrome Glass Icons")
-        .subtitle("Render app icons as translucent silver-glass squircles (0 new PNGs)")
-        .build();
-    {
-        let cfg_c = cfg.clone();
-        let sel_c = selected_bar.clone();
-        let upd_c = updating.clone();
-        let toast_c = toast_overlay.clone();
-        lg_glass_icons_switch.connect_active_notify(move |sw| {
-            if upd_c.get() {
-                return;
-            }
-            let enabled = sw.is_active();
-            let bar_index = {
-                let mut c = cfg_c.borrow_mut();
-                ensure_bars_populated(&mut c);
-                let idx = sel_c.get().min(c.bars.len().saturating_sub(1));
-                if let Some(b) = c.bars.get_mut(idx) {
-                    b.liquid_glass.glass_icons = enabled;
-                }
-                sync_primary_from_bar0(&mut c);
-                let _ = c.save();
-                idx
-            };
-            let params = cfg_c
-                .borrow()
-                .bars
-                .get(bar_index)
-                .map(|b| b.liquid_glass)
-                .unwrap_or_default();
-            if ipc::send_command(&IpcCommand::SetLiquidGlass { bar_index, params }).is_err() {
-                toast_c.add_toast(adw::Toast::new("Saved glass icons setting"));
-            }
-        });
-    }
-    liquid_glass_group.add(&lg_glass_icons_switch);
-
     let lg_reset_row = adw::ActionRow::builder()
         .title("Reset Liquid Glass")
         .subtitle("Restore balanced macOS-style defaults")
@@ -433,7 +396,6 @@ fn build_ui(app: &adw::Application) {
         let r_tint = lg_tint_scale.clone();
         let r_rim = lg_rim_scale.clone();
         let r_round = lg_roundness_scale.clone();
-        let sw_glass_icons = lg_glass_icons_switch.clone();
         lg_reset_btn.connect_clicked(move |_| {
             let def = LiquidGlassParams::default();
             upd_c.set(true);
@@ -443,7 +405,6 @@ fn build_ui(app: &adw::Application) {
             r_tint.set_value(def.tint as f64);
             r_rim.set_value(def.rim as f64);
             r_round.set_value(def.roundness as f64);
-            sw_glass_icons.set_active(def.glass_icons);
             upd_c.set(false);
             mutate_selected_bar(&cfg_c, &sel_c, &toast_c, "Reset Liquid Glass", |b| {
                 b.liquid_glass = def;
@@ -451,6 +412,38 @@ fn build_ui(app: &adw::Application) {
         });
     }
     liquid_glass_group.add(&lg_reset_row);
+
+    let glass_icons_group = adw::PreferencesGroup::builder()
+        .title("Glass Icons")
+        .description("Works across all themes (Liquid, Liquid Glass, Blur, Transparent & Custom).")
+        .build();
+    let glass_icon_row = adw::ActionRow::builder()
+        .title("Monochrome Glass Icons")
+        .subtitle("Normal: bright parts silver • Inverse: colored/dark parts silver (0 new PNGs)")
+        .build();
+    let glass_icon_dd = gtk4::DropDown::from_strings(&["Off", "Normal", "Inverse"]);
+    glass_icon_dd.set_valign(gtk4::Align::Center);
+    glass_icon_row.add_suffix(&glass_icon_dd);
+    {
+        let cfg_c = cfg.clone();
+        let sel_c = selected_bar.clone();
+        let upd_c = updating.clone();
+        let toast_c = toast_overlay.clone();
+        glass_icon_dd.connect_selected_notify(move |dd| {
+            if upd_c.get() {
+                return;
+            }
+            let mode = match dd.selected() {
+                1 => GlassIconMode::Normal,
+                2 => GlassIconMode::Inverse,
+                _ => GlassIconMode::Off,
+            };
+            mutate_selected_bar(&cfg_c, &sel_c, &toast_c, "Saved Glass Icons mode", |b| {
+                b.glass_icon_mode = mode;
+            });
+        });
+    }
+    glass_icons_group.add(&glass_icon_row);
 
     let mut theme_radios: Vec<(ThemePreset, gtk4::CheckButton)> = Vec::new();
     let mut first_theme_radio: Option<gtk4::CheckButton> = None;
@@ -636,6 +629,7 @@ fn build_ui(app: &adw::Application) {
 
     appearance_page.add(&theme_group);
     appearance_page.add(&liquid_glass_group);
+    appearance_page.add(&glass_icons_group);
     appearance_page.add(&solid_bg_group);
     appearance_page.add(&border_group);
 
@@ -1503,7 +1497,7 @@ fn build_ui(app: &adw::Application) {
         let lg_tint_c = lg_tint_scale.clone();
         let lg_rim_c = lg_rim_scale.clone();
         let lg_round_c = lg_roundness_scale.clone();
-        let lg_glass_icons_c = lg_glass_icons_switch.clone();
+        let glass_icon_dd_c = glass_icon_dd.clone();
         let custom_bg_switch_c = custom_bg_switch.clone();
         let bg_color_btn_c = bg_color_btn.clone();
         let semi_transparent_switch_c = semi_transparent_switch.clone();
@@ -1546,7 +1540,11 @@ fn build_ui(app: &adw::Application) {
             lg_tint_c.set_value(bar.liquid_glass.tint as f64);
             lg_rim_c.set_value(bar.liquid_glass.rim as f64);
             lg_round_c.set_value(bar.liquid_glass.roundness as f64);
-            lg_glass_icons_c.set_active(bar.liquid_glass.glass_icons);
+            glass_icon_dd_c.set_selected(match bar.glass_icon_mode {
+                GlassIconMode::Off => 0,
+                GlassIconMode::Normal => 1,
+                GlassIconMode::Inverse => 2,
+            });
             border_row_c.set_active(bar.transparent_border);
             custom_bg_switch_c.set_active(bar.custom_bg_enabled);
             semi_transparent_switch_c.set_active(bar.custom_bg_semi_transparent);
