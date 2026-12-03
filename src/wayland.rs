@@ -192,6 +192,7 @@ struct BarInstance {
     pending_cap_buf: Option<(wl_shm::Format, u32, u32, u32)>,
     capture_in_flight: bool,
     last_capture: Instant,
+    hidden_since: Option<Instant>,
 }
 
 impl BarInstance {
@@ -246,6 +247,7 @@ impl BarInstance {
             pending_cap_buf: None,
             capture_in_flight: false,
             last_capture: Instant::now() - Duration::from_secs(10),
+            hidden_since: None,
         }
     }
 
@@ -611,6 +613,17 @@ impl App {
                     config: None,
                 }
             }
+            IpcCommand::SetLiquidGlass { bar_index, params } => {
+                if let Some(bar) = self.bars.get_mut(bar_index) {
+                    bar.dock.config.liquid_glass = params;
+                    bar.need_redraw = true;
+                }
+                IpcResponse {
+                    ok: true,
+                    message: "updated liquid glass".to_string(),
+                    config: None,
+                }
+            }
             IpcCommand::Reload => {
                 self.root_config = Config::load();
                 self.sync_bars_from_config(qh);
@@ -637,6 +650,22 @@ impl App {
         ipc::write_response(stream, &resp);
     }
 
+    fn release_bar_backdrop(bar: &mut BarInstance) {
+        if bar.backdrop.is_some() || bar.renderer.as_ref().is_some_and(|r| r.has_backdrop()) {
+            bar.backdrop = None;
+            bar.pending_cap_buf = None;
+            if let Some(egl) = &bar.egl {
+                egl.make_current();
+            }
+            if let Some(renderer) = &mut bar.renderer {
+                unsafe {
+                    renderer.clear_backdrop();
+                }
+            }
+            bar.need_redraw = true;
+        }
+    }
+
     fn maybe_capture_backdrops(&mut self, qh: &QueueHandle<Self>) {
         let Some(mgr) = &self.screencopy else {
             return;
@@ -654,28 +683,19 @@ impl App {
                 continue;
             }
             if bar.dock.hide_spring.value > 0.95 {
+                let since = *bar.hidden_since.get_or_insert_with(Instant::now);
+                if since.elapsed() >= Duration::from_secs(3) {
+                    Self::release_bar_backdrop(bar);
+                }
                 continue;
             }
+            bar.hidden_since = None;
             let needs_backdrop = matches!(
                 bar.dock.config.theme,
                 ThemePreset::LiquidGlass | ThemePreset::Blur
             );
             if !needs_backdrop {
-                if bar.backdrop.is_some()
-                    || bar.renderer.as_ref().is_some_and(|r| r.has_backdrop())
-                {
-                    bar.backdrop = None;
-                    bar.pending_cap_buf = None;
-                    if let Some(egl) = &bar.egl {
-                        egl.make_current();
-                    }
-                    if let Some(renderer) = &mut bar.renderer {
-                        unsafe {
-                            renderer.clear_backdrop();
-                        }
-                    }
-                    bar.need_redraw = true;
-                }
+                Self::release_bar_backdrop(bar);
                 continue;
             }
             if bar.last_capture.elapsed() < Duration::from_millis(250) {

@@ -1093,7 +1093,18 @@ impl DockState {
             } else {
                 self.pill_rect[3]
             };
-            let radius = (cross * 0.48).min(36.0);
+            let max_r = (cross * 0.48).min(36.0);
+            let min_r = 10.0_f32.min(max_r);
+            let radius = if self.config.theme == ThemePreset::LiquidGlass {
+                min_r + (max_r - min_r) * self.config.liquid_glass.roundness.clamp(0.0, 1.0)
+            } else {
+                max_r
+            };
+            let pointer = if self.pointer_inside {
+                Some((self.pointer_x, self.pointer_y))
+            } else {
+                None
+            };
             renderer.draw_glass_pill(
                 vp,
                 pill,
@@ -1102,6 +1113,7 @@ impl DockState {
                 &colors,
                 &self.config.liquid_glass,
                 vertical,
+                pointer,
             );
         }
 
@@ -1246,6 +1258,7 @@ impl DockState {
                     &tt_colors,
                     &default_glass,
                     false,
+                    None,
                 );
                 let mut text_col = colors.tooltip_text;
                 text_col[3] *= self.tooltip_alpha;
@@ -1275,6 +1288,7 @@ impl DockState {
                 &sw_colors,
                 &default_glass,
                 false,
+                None,
             );
             for (i, entry) in sw.entries.iter().enumerate() {
                 let row_y = sw.y + 6.0 + i as f32 * 30.0;
@@ -1340,6 +1354,7 @@ impl DockState {
                 &menu_colors,
                 &default_glass,
                 false,
+                None,
             );
             for (i, (label, _)) in menu.items.iter().enumerate() {
                 let row_y = menu.y + 6.0 + i as f32 * 28.0;
