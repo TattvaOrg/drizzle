@@ -209,6 +209,7 @@ fn sync_primary_from_bar0(cfg: &mut Config) {
         cfg.magnification_scale = b0.magnification_scale;
         cfg.magnification_radius = b0.magnification_radius;
         cfg.bounce_enabled = b0.bounce_enabled;
+        cfg.drag_reorder_enabled = b0.drag_reorder_enabled;
         cfg.animation_speed = b0.animation_speed;
         cfg.bottom_margin = b0.bottom_margin;
         cfg.icon_spacing = b0.icon_spacing;
@@ -1040,7 +1041,28 @@ fn build_ui(app: &adw::Application) {
         });
     }
 
+    let drag_reorder_switch = adw::SwitchRow::builder()
+        .title("Drag to Reorder Apps")
+        .subtitle("Click and drag dock icons to rearrange their permanent order")
+        .build();
+    {
+        let cfg_c = cfg.clone();
+        let sel_c = selected_bar.clone();
+        let upd_c = updating.clone();
+        let toast_c = toast_overlay.clone();
+        drag_reorder_switch.connect_active_notify(move |sw| {
+            if upd_c.get() {
+                return;
+            }
+            let enabled = sw.is_active();
+            mutate_selected_bar(&cfg_c, &sel_c, &toast_c, "Saved drag reorder", |b| {
+                b.drag_reorder_enabled = enabled;
+            });
+        });
+    }
+
     anim_group.add(&bounce_switch);
+    anim_group.add(&drag_reorder_switch);
     anim_group.add(&speed_row);
     motion_page.add(&size_group);
     motion_page.add(&anim_group);
@@ -1513,6 +1535,7 @@ fn build_ui(app: &adw::Application) {
         let mag_switch_c = mag_switch.clone();
         let mag_scale_c = mag_scale.clone();
         let bounce_switch_c = bounce_switch.clone();
+        let drag_reorder_switch_c = drag_reorder_switch.clone();
         let speed_scale_c = speed_scale.clone();
         let applet_launcher_c = applet_launcher_sw.clone();
         let applet_clock_c = applet_clock_sw.clone();
@@ -1583,6 +1606,7 @@ fn build_ui(app: &adw::Application) {
             mag_switch_c.set_active(bar.magnification_enabled);
             mag_scale_c.set_value(bar.magnification_scale as f64);
             bounce_switch_c.set_active(bar.bounce_enabled);
+            drag_reorder_switch_c.set_active(bar.drag_reorder_enabled);
             speed_scale_c.set_value(bar.animation_speed as f64);
             applet_launcher_c.set_active(bar.applets.contains(&AppletKind::AppLauncher));
             applet_clock_c.set_active(bar.applets.contains(&AppletKind::Clock));
