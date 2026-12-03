@@ -28,8 +28,7 @@ const SVG_APP_ICON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="
 fn theme_preview_svg(preset: ThemePreset) -> &'static str {
     match preset {
         ThemePreset::Liquid => r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 36"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#3b82f6"/><stop offset="100%" stop-color="#8b5cf6"/></linearGradient></defs><rect width="64" height="36" rx="8" fill="url(#g)"/><rect x="8" y="16" width="48" height="14" rx="7" fill="#ffffff" fill-opacity="0.22" stroke="#ffffff" stroke-opacity="0.7" stroke-width="1"/><circle cx="20" cy="23" r="3.5" fill="#ffffff" fill-opacity="0.9"/><circle cx="32" cy="23" r="3.5" fill="#ffffff" fill-opacity="0.9"/><circle cx="44" cy="23" r="3.5" fill="#ffffff" fill-opacity="0.9"/></svg>"##,
-        ThemePreset::LiquidLight => r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 36"><rect width="64" height="36" rx="8" fill="#cbd5e1"/><rect x="8" y="16" width="48" height="14" rx="7" fill="#ffffff" fill-opacity="0.65" stroke="#ffffff" stroke-width="1.2"/><circle cx="20" cy="23" r="3.5" fill="#0f172a" fill-opacity="0.75"/><circle cx="32" cy="23" r="3.5" fill="#2563eb"/><circle cx="44" cy="23" r="3.5" fill="#0f172a" fill-opacity="0.75"/></svg>"##,
-        ThemePreset::LiquidDark => r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 36"><rect width="64" height="36" rx="8" fill="#1e293b"/><rect x="8" y="16" width="48" height="14" rx="7" fill="#0f172a" fill-opacity="0.65" stroke="#ffffff" stroke-opacity="0.4" stroke-width="1"/><circle cx="20" cy="23" r="3.5" fill="#e2e8f0"/><circle cx="32" cy="23" r="3.5" fill="#60a5fa"/><circle cx="44" cy="23" r="3.5" fill="#e2e8f0"/></svg>"##,
+        ThemePreset::LiquidGlass => r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 36"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#38bdf8"/><stop offset="50%" stop-color="#818cf8"/><stop offset="100%" stop-color="#c084fc"/></linearGradient></defs><rect width="64" height="36" rx="8" fill="url(#lg)"/><rect x="8" y="16" width="48" height="14" rx="7" fill="#ffffff" fill-opacity="0.28" stroke="#ffffff" stroke-opacity="0.85" stroke-width="1.2"/><circle cx="20" cy="23" r="3.5" fill="#ffffff" fill-opacity="0.92"/><circle cx="32" cy="23" r="3.5" fill="#ffffff" fill-opacity="0.92"/><circle cx="44" cy="23" r="3.5" fill="#ffffff" fill-opacity="0.92"/></svg>"##,
         ThemePreset::Blur => r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 36"><rect width="64" height="36" rx="8" fill="#334155"/><rect x="8" y="16" width="48" height="14" rx="7" fill="#181b20" fill-opacity="0.72"/><circle cx="20" cy="23" r="3.5" fill="#cbd5e1"/><circle cx="32" cy="23" r="3.5" fill="#cbd5e1"/><circle cx="44" cy="23" r="3.5" fill="#cbd5e1"/></svg>"##,
         ThemePreset::Transparent => r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 36"><rect width="64" height="36" rx="8" fill="#475569" fill-opacity="0.25"/><rect x="8" y="16" width="48" height="14" rx="7" fill="none" stroke="#94a3b8" stroke-dasharray="3 2" stroke-width="1"/><circle cx="20" cy="23" r="3.5" fill="#60a5fa"/><circle cx="32" cy="23" r="3.5" fill="#34d399"/><circle cx="44" cy="23" r="3.5" fill="#f472b6"/></svg>"##,
         ThemePreset::TotalDark => r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 36"><rect width="64" height="36" rx="8" fill="#09090b"/><rect x="8" y="16" width="48" height="14" rx="7" fill="#18181b" stroke="#3f3f46" stroke-width="1"/><circle cx="20" cy="23" r="3.5" fill="#e4e4e7"/><circle cx="32" cy="23" r="3.5" fill="#e4e4e7"/><circle cx="44" cy="23" r="3.5" fill="#e4e4e7"/></svg>"##,
@@ -222,8 +221,7 @@ fn build_ui(app: &adw::Application) {
 
     let themes = [
         (ThemePreset::Liquid, "Liquid (Compositor)", "Pure transparent capsule for Lniri liquid-glass shaders"),
-        (ThemePreset::LiquidLight, "Liquid Glass Light", "Translucent bright glass with specular rim"),
-        (ThemePreset::LiquidDark, "Liquid Glass Dark", "Smoked dark glass with subtle edge sheen"),
+        (ThemePreset::LiquidGlass, "Liquid Glass", "Adaptive refractive glass with specular meniscus & lens dispersion"),
         (ThemePreset::Blur, "Blur", "Smooth blurred backdrop with no edge lights"),
         (ThemePreset::Transparent, "Transparent", "Clear background with optional 1px glass border"),
         (ThemePreset::TotalDark, "Total Dark", "Solid obsidian matte dock"),
@@ -1105,7 +1103,7 @@ fn build_ui(app: &adw::Application) {
                 new_bar.name = format!("Bar {next_num}");
                 new_bar.filter = BarFilter::OpenOnly;
                 new_bar.position = next_pos;
-                new_bar.theme = ThemePreset::LiquidDark;
+                new_bar.theme = ThemePreset::LiquidGlass;
                 c.bars.push(new_bar);
                 let new_idx = c.bars.len() - 1;
                 sync_primary_from_bar0(&mut c);
