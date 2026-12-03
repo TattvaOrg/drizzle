@@ -175,6 +175,33 @@ impl BarFilter {
     }
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LiquidGlassParams {
+    /// Edge lens bend / refraction strength (0.0 ..= 1.0)
+    pub refraction: f32,
+    /// Chromatic RGB prism dispersion at the curved edge (0.0 ..= 1.0)
+    pub dispersion: f32,
+    /// Center frosted diffusion softness (0.0 ..= 1.0)
+    pub frost: f32,
+    /// Neutral glass tint opacity (0.0 ..= 1.0)
+    pub tint: f32,
+    /// Specular rim & 3D bevel highlight intensity (0.0 ..= 1.0)
+    pub rim: f32,
+}
+
+impl Default for LiquidGlassParams {
+    fn default() -> Self {
+        Self {
+            refraction: 0.65,
+            dispersion: 0.45,
+            frost: 0.25,
+            tint: 0.28,
+            rim: 0.85,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BarConfig {
@@ -198,6 +225,7 @@ pub struct BarConfig {
     pub animation_speed: f32,
     pub bottom_margin: f32,
     pub icon_spacing: f32,
+    pub liquid_glass: LiquidGlassParams,
     pub pinned_apps: Vec<String>,
 }
 
@@ -224,6 +252,7 @@ impl Default for BarConfig {
             animation_speed: 1.0,
             bottom_margin: 10.0,
             icon_spacing: 10.0,
+            liquid_glass: LiquidGlassParams::default(),
             pinned_apps: Vec::new(),
         }
     }
@@ -249,6 +278,7 @@ pub struct Config {
     pub animation_speed: f32,
     pub bottom_margin: f32,
     pub icon_spacing: f32,
+    pub liquid_glass: LiquidGlassParams,
     pub pinned_apps: Vec<String>,
     pub bars: Vec<BarConfig>,
 }
@@ -273,6 +303,7 @@ impl Default for Config {
             animation_speed: 1.0,
             bottom_margin: 10.0,
             icon_spacing: 10.0,
+            liquid_glass: LiquidGlassParams::default(),
             pinned_apps: Vec::new(),
             bars: Vec::new(),
         }
@@ -302,6 +333,7 @@ impl Config {
             animation_speed: self.animation_speed,
             bottom_margin: self.bottom_margin,
             icon_spacing: self.icon_spacing,
+            liquid_glass: self.liquid_glass,
             pinned_apps: self.pinned_apps.clone(),
         }
     }
@@ -333,6 +365,7 @@ impl Config {
                 animation_speed: bar.animation_speed,
                 bottom_margin: bar.bottom_margin,
                 icon_spacing: bar.icon_spacing,
+                liquid_glass: bar.liquid_glass,
                 pinned_apps: bar.pinned_apps.clone(),
                 bars: Vec::new(),
             });

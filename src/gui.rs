@@ -1,7 +1,7 @@
 use crate::cli;
 use crate::config::{
-    parse_hex_color, BarConfig, BarFilter, Config, DockPosition, ThemePreset, VisibilityMode,
-    WindowGroupingMode,
+    parse_hex_color, BarConfig, BarFilter, Config, DockPosition, LiquidGlassParams, ThemePreset,
+    VisibilityMode, WindowGroupingMode,
 };
 use crate::ipc::{self, IpcCommand};
 use adw::prelude::*;
@@ -159,6 +159,7 @@ fn sync_primary_from_bar0(cfg: &mut Config) {
         cfg.animation_speed = b0.animation_speed;
         cfg.bottom_margin = b0.bottom_margin;
         cfg.icon_spacing = b0.icon_spacing;
+        cfg.liquid_glass = b0.liquid_glass;
         cfg.pinned_apps = b0.pinned_apps.clone();
     }
 }
@@ -228,6 +229,103 @@ fn build_ui(app: &adw::Application) {
         (ThemePreset::TotalLight, "Total Light", "Crisp solid alabaster light dock"),
     ];
 
+    let liquid_glass_group = adw::PreferencesGroup::builder()
+        .title("Liquid Glass Tuning")
+        .description("Customize refraction and sheen for Liquid Glass (0 extra RAM — runs on GPU).")
+        .build();
+
+    let make_lg_slider = |title: &str,
+                          subtitle: &str,
+                          setter: fn(&mut LiquidGlassParams, f32)|
+     -> gtk4::Scale {
+        let row = adw::ActionRow::builder()
+            .title(title)
+            .subtitle(subtitle)
+            .build();
+        let scale = gtk4::Scale::with_range(Orientation::Horizontal, 0.0, 1.0, 0.05);
+        scale.set_size_request(180, -1);
+        scale.set_draw_value(true);
+        scale.set_value_pos(gtk4::PositionType::Left);
+        scale.set_valign(gtk4::Align::Center);
+        row.add_suffix(&scale);
+
+        let cfg_c = cfg.clone();
+        let sel_c = selected_bar.clone();
+        let upd_c = updating.clone();
+        let toast_c = toast_overlay.clone();
+        scale.connect_value_changed(move |s| {
+            if upd_c.get() {
+                return;
+            }
+            let val = s.value() as f32;
+            mutate_selected_bar(&cfg_c, &sel_c, &toast_c, "Saved Liquid Glass", |b| {
+                setter(&mut b.liquid_glass, val);
+            });
+        });
+
+        liquid_glass_group.add(&row);
+        scale
+    };
+
+    let lg_refraction_scale = make_lg_slider(
+        "Lens Refraction",
+        "Curved edge warp & optical magnification",
+        |g, v| g.refraction = v,
+    );
+    let lg_dispersion_scale = make_lg_slider(
+        "Chromatic Dispersion",
+        "Subtle RGB prism split along the meniscus edge",
+        |g, v| g.dispersion = v,
+    );
+    let lg_frost_scale = make_lg_slider(
+        "Frost Diffusion",
+        "Center optical softness (0 = crystal clear)",
+        |g, v| g.frost = v,
+    );
+    let lg_tint_scale = make_lg_slider(
+        "Glass Tint",
+        "Neutral translucent glass fill opacity",
+        |g, v| g.tint = v,
+    );
+    let lg_rim_scale = make_lg_slider(
+        "Specular Rim & Bevel",
+        "Bright edge highlight and 3D glass meniscus",
+        |g, v| g.rim = v,
+    );
+
+    let lg_reset_row = adw::ActionRow::builder()
+        .title("Reset Liquid Glass")
+        .subtitle("Restore balanced macOS-style defaults")
+        .build();
+    let lg_reset_btn = gtk4::Button::with_label("Reset Defaults");
+    lg_reset_btn.set_valign(gtk4::Align::Center);
+    lg_reset_row.add_suffix(&lg_reset_btn);
+    {
+        let cfg_c = cfg.clone();
+        let sel_c = selected_bar.clone();
+        let upd_c = updating.clone();
+        let toast_c = toast_overlay.clone();
+        let r_ref = lg_refraction_scale.clone();
+        let r_disp = lg_dispersion_scale.clone();
+        let r_frost = lg_frost_scale.clone();
+        let r_tint = lg_tint_scale.clone();
+        let r_rim = lg_rim_scale.clone();
+        lg_reset_btn.connect_clicked(move |_| {
+            let def = LiquidGlassParams::default();
+            upd_c.set(true);
+            r_ref.set_value(def.refraction as f64);
+            r_disp.set_value(def.dispersion as f64);
+            r_frost.set_value(def.frost as f64);
+            r_tint.set_value(def.tint as f64);
+            r_rim.set_value(def.rim as f64);
+            upd_c.set(false);
+            mutate_selected_bar(&cfg_c, &sel_c, &toast_c, "Reset Liquid Glass", |b| {
+                b.liquid_glass = def;
+            });
+        });
+    }
+    liquid_glass_group.add(&lg_reset_row);
+
     let mut theme_radios: Vec<(ThemePreset, gtk4::CheckButton)> = Vec::new();
     let mut first_theme_radio: Option<gtk4::CheckButton> = None;
     for (preset, title, subtitle) in themes {
@@ -254,8 +352,13 @@ fn build_ui(app: &adw::Application) {
         let sel_c = selected_bar.clone();
         let upd_c = updating.clone();
         let toast_c = toast_overlay.clone();
+        let lg_group_c = liquid_glass_group.clone();
         radio.connect_toggled(move |btn| {
-            if upd_c.get() || !btn.is_active() {
+            if !btn.is_active() {
+                return;
+            }
+            lg_group_c.set_visible(preset == ThemePreset::LiquidGlass);
+            if upd_c.get() {
                 return;
             }
             mutate_selected_bar(&cfg_c, &sel_c, &toast_c, "Saved theme", |b| {
@@ -351,6 +454,7 @@ fn build_ui(app: &adw::Application) {
     border_group.add(&border_row);
 
     appearance_page.add(&theme_group);
+    appearance_page.add(&liquid_glass_group);
     appearance_page.add(&solid_bg_group);
     appearance_page.add(&border_group);
 
@@ -1000,6 +1104,12 @@ fn build_ui(app: &adw::Application) {
         let sel_c = selected_bar.clone();
         let upd_c = updating.clone();
         let theme_radios_c = theme_radios.clone();
+        let lg_group_c = liquid_glass_group.clone();
+        let lg_ref_c = lg_refraction_scale.clone();
+        let lg_disp_c = lg_dispersion_scale.clone();
+        let lg_frost_c = lg_frost_scale.clone();
+        let lg_tint_c = lg_tint_scale.clone();
+        let lg_rim_c = lg_rim_scale.clone();
         let custom_bg_switch_c = custom_bg_switch.clone();
         let bg_color_btn_c = bg_color_btn.clone();
         let border_row_c = border_row.clone();
@@ -1028,6 +1138,12 @@ fn build_ui(app: &adw::Application) {
                     r.set_active(true);
                 }
             }
+            lg_group_c.set_visible(bar.theme == ThemePreset::LiquidGlass);
+            lg_ref_c.set_value(bar.liquid_glass.refraction as f64);
+            lg_disp_c.set_value(bar.liquid_glass.dispersion as f64);
+            lg_frost_c.set_value(bar.liquid_glass.frost as f64);
+            lg_tint_c.set_value(bar.liquid_glass.tint as f64);
+            lg_rim_c.set_value(bar.liquid_glass.rim as f64);
             border_row_c.set_active(bar.transparent_border);
             custom_bg_switch_c.set_active(bar.custom_bg_enabled);
             let bg_rgba = parse_hex_color(&bar.custom_bg_color).unwrap_or([0.09, 0.09, 0.11, 1.0]);

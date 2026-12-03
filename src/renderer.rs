@@ -1,4 +1,4 @@
-use crate::config::ThemeColors;
+use crate::config::{LiquidGlassParams, ThemeColors};
 use crate::icons::IconImage;
 use ab_glyph::{Font, FontArc, PxScale, ScaleFont};
 use glow::HasContext;
@@ -43,6 +43,11 @@ uniform float u_is_glass;
 uniform float u_pad;
 uniform sampler2D u_backdrop;
 uniform float u_has_backdrop;
+uniform float u_refraction;
+uniform float u_dispersion;
+uniform float u_frost;
+uniform float u_tint;
+uniform float u_rim;
 
 float sd_round_box(vec2 p, vec2 b, float r) {
     vec2 q = abs(p) - b + vec2(r);
@@ -106,24 +111,29 @@ void main() {
             base.rgb = mix(blurred, base.rgb, base.a);
             base.a = 0.94;
         } else {
-            // macOS-style Liquid Glass: optical lens refraction + chromatic dispersion + silky center diffusion
-            float bend = lens_curve * 0.075;
-            vec2 uv_r = clamp(bg_uv - normal * bend * 1.10, 0.002, 0.998);
-            vec2 uv_g = clamp(bg_uv - normal * bend * 1.00, 0.002, 0.998);
-            vec2 uv_b = clamp(bg_uv - normal * bend * 0.90, 0.002, 0.998);
+            // macOS-style Liquid Glass: tunable optical lens refraction + chromatic dispersion + center frost
+            float bend = lens_curve * (u_refraction * 0.14);
+            float disp = u_dispersion * 0.22;
+            vec2 uv_r = clamp(bg_uv - normal * bend * (1.0 + disp), 0.002, 0.998);
+            vec2 uv_g = clamp(bg_uv - normal * bend, 0.002, 0.998);
+            vec2 uv_b = clamp(bg_uv - normal * bend * (1.0 - disp), 0.002, 0.998);
 
             vec3 refracted;
             refracted.r = texture2D(u_backdrop, uv_r).r;
             refracted.g = texture2D(u_backdrop, uv_g).g;
             refracted.b = texture2D(u_backdrop, uv_b).b;
 
-            vec3 center_soft = sample_backdrop_blur(uv_g, 0.008);
-            vec3 glass_rgb = mix(refracted, center_soft, 0.28 * (1.0 - lens_curve));
+            vec3 glass_rgb = refracted;
+            if (u_frost > 0.01) {
+                vec3 center_soft = sample_backdrop_blur(uv_g, 0.004 + u_frost * 0.018);
+                glass_rgb = mix(refracted, center_soft, clamp(u_frost * 0.85, 0.0, 0.85) * (1.0 - lens_curve * 0.65));
+            }
 
             // Subtle vibrancy boost & adaptive luminance tinting (light vs dark backdrops)
             float luma = dot(glass_rgb, vec3(0.299, 0.587, 0.114));
             glass_rgb = clamp(mix(vec3(luma), glass_rgb, 1.16), 0.0, 1.0);
-            float tint_alpha = mix(0.14, base.a, smoothstep(0.15, 0.85, luma));
+            float tint_scale = clamp(u_tint, 0.0, 1.0) * 1.4;
+            float tint_alpha = clamp(mix(0.10, base.a, smoothstep(0.15, 0.85, luma)) * tint_scale, 0.0, 0.72);
 
             base.rgb = mix(glass_rgb, base.rgb, tint_alpha);
             base.a = 0.96;
@@ -136,22 +146,22 @@ void main() {
         // Soft curved top-edge specular sheen (stronger at rounded corners & upper arc)
         float upper_arc = pow(1.0 - ny, 2.0);
         float corner_boost = 0.55 + 0.45 * pow(abs(nx - 0.5) * 2.0, 1.8);
-        float top_sheen = bevel * upper_arc * corner_boost * 0.28;
+        float top_sheen = bevel * upper_arc * corner_boost * 0.28 * u_rim;
         base.rgb += vec3(top_sheen);
 
         // Subtle lower-edge internal bounce light
         float lower_arc = pow(ny, 3.0);
-        float bottom_caustic = smoothstep(-7.0, -0.5, d) * lower_arc * 0.14;
+        float bottom_caustic = smoothstep(-7.0, -0.5, d) * lower_arc * 0.16 * u_rim;
         base.rgb += vec3(bottom_caustic);
 
         // Gentle center specular band
-        float sheen = exp(-pow((ny - 0.14) * 5.0, 2.0)) * 0.07;
+        float sheen = exp(-pow((ny - 0.14) * 5.0, 2.0)) * 0.07 * u_rim;
         float horiz = 1.0 - pow(abs(nx - 0.5) * 2.0, 2.2) * 0.5;
         base.rgb += vec3(sheen * horiz);
 
         if (u_inner_glow.a > 0.005) {
             float inner_caustic = smoothstep(-10.0, -0.5, d) * (1.0 - smoothstep(-0.5, 0.5, d));
-            base.rgb = mix(base.rgb, u_inner_glow.rgb, inner_caustic * u_inner_glow.a);
+            base.rgb = mix(base.rgb, u_inner_glow.rgb, inner_caustic * u_inner_glow.a * u_rim);
         }
     }
 
@@ -161,6 +171,9 @@ void main() {
     if (u_is_glass > 0.5 && rim_col.a > 0.01) {
         float edge_arc = smoothstep(0.0, 0.35, 1.0 - ny);
         rim_col.rgb = mix(rim_col.rgb, vec3(0.92, 0.96, 1.0), edge_arc * 0.25);
+        if (u_is_glass < 1.5) {
+            rim_col.a *= u_rim;
+        }
     }
 
     vec4 body = vec4(base.rgb, base.a);
@@ -299,6 +312,7 @@ impl Renderer {
         radius: f32,
         pad: f32,
         colors: &ThemeColors,
+        glass: &LiquidGlassParams,
     ) {
         self.gl.use_program(Some(self.glass_prog));
         self.bind_quad(self.glass_prog);
@@ -314,6 +328,11 @@ impl Renderer {
         self.uniform_4f(self.glass_prog, "u_inner_glow", colors.inner_glow);
         self.uniform_1f(self.glass_prog, "u_shadow_alpha", colors.shadow_alpha);
         self.uniform_1f(self.glass_prog, "u_is_glass", colors.is_glass);
+        self.uniform_1f(self.glass_prog, "u_refraction", glass.refraction);
+        self.uniform_1f(self.glass_prog, "u_dispersion", glass.dispersion);
+        self.uniform_1f(self.glass_prog, "u_frost", glass.frost);
+        self.uniform_1f(self.glass_prog, "u_tint", glass.tint);
+        self.uniform_1f(self.glass_prog, "u_rim", glass.rim);
         self.uniform_1f(
             self.glass_prog,
             "u_has_backdrop",
