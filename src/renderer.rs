@@ -101,9 +101,8 @@ void main() {
         float lens_curve = pow(meniscus, 1.65);
 
         if (u_is_glass > 1.5) {
-            // Frosted blur theme
-            vec2 refracted = clamp(bg_uv - normal * lens_curve * 0.015, 0.002, 0.998);
-            vec3 blurred = sample_backdrop_blur(refracted, 0.012);
+            // Clean smooth blur with zero lens distortion or edge lights
+            vec3 blurred = sample_backdrop_blur(bg_uv, 0.022);
             base.rgb = mix(blurred, base.rgb, base.a);
             base.a = 0.94;
         } else {
@@ -124,8 +123,8 @@ void main() {
         }
     }
 
-    // 3D curved glass bevel & specular meniscus highlights
-    if (u_is_glass > 0.5) {
+    // 3D curved glass bevel & specular meniscus highlights (disabled on clean Blur when u_is_glass > 1.5)
+    if (u_is_glass > 0.5 && u_is_glass < 1.5) {
         float bevel = smoothstep(-16.0, -0.5, d);
         // Soft curved top-edge specular sheen (stronger at rounded corners & upper arc)
         float upper_arc = pow(1.0 - ny, 2.0);
@@ -146,11 +145,6 @@ void main() {
         if (u_inner_glow.a > 0.005) {
             float inner_caustic = smoothstep(-10.0, -0.5, d) * (1.0 - smoothstep(-0.5, 0.5, d));
             base.rgb = mix(base.rgb, u_inner_glow.rgb, inner_caustic * u_inner_glow.a);
-        }
-
-        if (u_is_glass > 1.5) {
-            float grain = fract(sin(dot(floor(v_local), vec2(12.9898, 78.233))) * 43758.5453);
-            base.rgb += vec3((grain - 0.5) * 0.03);
         }
     }
 

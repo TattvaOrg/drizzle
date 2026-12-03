@@ -36,7 +36,7 @@ pub enum Commands {
         variant: Option<String>,
     },
 
-    /// Switch to frosted Blur theme
+    /// Switch to clean Blur theme
     #[command(visible_alias = "blure")]
     Blur,
 
@@ -80,6 +80,12 @@ pub enum Commands {
     /// Set top-right window count badge color (hex #rrggbb)
     BadgeColor {
         #[arg(value_name = "HEX")]
+        color: String,
+    },
+
+    /// Set custom solid dock background color (hex #rrggbb or 'off')
+    BgColor {
+        #[arg(value_name = "HEX_OR_OFF")]
         color: String,
     },
 
@@ -274,6 +280,40 @@ pub fn run() -> Result<(), String> {
                     color: normalized.clone(),
                 },
                 &format!("badge color set to {normalized}"),
+            )
+        }
+
+        Commands::BgColor { color } => {
+            let trimmed = color.trim();
+            let mut cfg = Config::load();
+            if trimmed.eq_ignore_ascii_case("off") {
+                cfg.custom_bg_enabled = false;
+                if let Some(b1) = cfg.bars.first_mut() {
+                    b1.custom_bg_enabled = false;
+                }
+                cfg.save()?;
+                return send_or_note(IpcCommand::Reload, "custom solid background disabled");
+            }
+            if parse_hex_color(trimmed).is_none() {
+                return Err(format!(
+                    "invalid hex color '{color}': expected '#rrggbb' or 'off'"
+                ));
+            }
+            let normalized = if trimmed.starts_with('#') {
+                trimmed.to_string()
+            } else {
+                format!("#{trimmed}")
+            };
+            cfg.custom_bg_enabled = true;
+            cfg.custom_bg_color = normalized.clone();
+            if let Some(b1) = cfg.bars.first_mut() {
+                b1.custom_bg_enabled = true;
+                b1.custom_bg_color = normalized.clone();
+            }
+            cfg.save()?;
+            send_or_note(
+                IpcCommand::Reload,
+                &format!("custom solid background set to {normalized}"),
             )
         }
 

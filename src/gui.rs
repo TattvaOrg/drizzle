@@ -30,7 +30,7 @@ fn theme_preview_svg(preset: ThemePreset) -> &'static str {
         ThemePreset::Liquid => r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 36"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#3b82f6"/><stop offset="100%" stop-color="#8b5cf6"/></linearGradient></defs><rect width="64" height="36" rx="8" fill="url(#g)"/><rect x="8" y="16" width="48" height="14" rx="7" fill="#ffffff" fill-opacity="0.22" stroke="#ffffff" stroke-opacity="0.7" stroke-width="1"/><circle cx="20" cy="23" r="3.5" fill="#ffffff" fill-opacity="0.9"/><circle cx="32" cy="23" r="3.5" fill="#ffffff" fill-opacity="0.9"/><circle cx="44" cy="23" r="3.5" fill="#ffffff" fill-opacity="0.9"/></svg>"##,
         ThemePreset::LiquidLight => r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 36"><rect width="64" height="36" rx="8" fill="#cbd5e1"/><rect x="8" y="16" width="48" height="14" rx="7" fill="#ffffff" fill-opacity="0.65" stroke="#ffffff" stroke-width="1.2"/><circle cx="20" cy="23" r="3.5" fill="#0f172a" fill-opacity="0.75"/><circle cx="32" cy="23" r="3.5" fill="#2563eb"/><circle cx="44" cy="23" r="3.5" fill="#0f172a" fill-opacity="0.75"/></svg>"##,
         ThemePreset::LiquidDark => r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 36"><rect width="64" height="36" rx="8" fill="#1e293b"/><rect x="8" y="16" width="48" height="14" rx="7" fill="#0f172a" fill-opacity="0.65" stroke="#ffffff" stroke-opacity="0.4" stroke-width="1"/><circle cx="20" cy="23" r="3.5" fill="#e2e8f0"/><circle cx="32" cy="23" r="3.5" fill="#60a5fa"/><circle cx="44" cy="23" r="3.5" fill="#e2e8f0"/></svg>"##,
-        ThemePreset::Blur => r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 36"><rect width="64" height="36" rx="8" fill="#334155"/><rect x="8" y="16" width="48" height="14" rx="7" fill="#1e293b" fill-opacity="0.78" stroke="#94a3b8" stroke-opacity="0.35" stroke-width="1"/><circle cx="20" cy="23" r="3.5" fill="#cbd5e1"/><circle cx="32" cy="23" r="3.5" fill="#cbd5e1"/><circle cx="44" cy="23" r="3.5" fill="#cbd5e1"/></svg>"##,
+        ThemePreset::Blur => r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 36"><rect width="64" height="36" rx="8" fill="#334155"/><rect x="8" y="16" width="48" height="14" rx="7" fill="#181b20" fill-opacity="0.72"/><circle cx="20" cy="23" r="3.5" fill="#cbd5e1"/><circle cx="32" cy="23" r="3.5" fill="#cbd5e1"/><circle cx="44" cy="23" r="3.5" fill="#cbd5e1"/></svg>"##,
         ThemePreset::Transparent => r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 36"><rect width="64" height="36" rx="8" fill="#475569" fill-opacity="0.25"/><rect x="8" y="16" width="48" height="14" rx="7" fill="none" stroke="#94a3b8" stroke-dasharray="3 2" stroke-width="1"/><circle cx="20" cy="23" r="3.5" fill="#60a5fa"/><circle cx="32" cy="23" r="3.5" fill="#34d399"/><circle cx="44" cy="23" r="3.5" fill="#f472b6"/></svg>"##,
         ThemePreset::TotalDark => r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 36"><rect width="64" height="36" rx="8" fill="#09090b"/><rect x="8" y="16" width="48" height="14" rx="7" fill="#18181b" stroke="#3f3f46" stroke-width="1"/><circle cx="20" cy="23" r="3.5" fill="#e4e4e7"/><circle cx="32" cy="23" r="3.5" fill="#e4e4e7"/><circle cx="44" cy="23" r="3.5" fill="#e4e4e7"/></svg>"##,
         ThemePreset::TotalLight => r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 36"><rect width="64" height="36" rx="8" fill="#e2e8f0"/><rect x="8" y="16" width="48" height="14" rx="7" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/><circle cx="20" cy="23" r="3.5" fill="#334155"/><circle cx="32" cy="23" r="3.5" fill="#334155"/><circle cx="44" cy="23" r="3.5" fill="#334155"/></svg>"##,
@@ -148,6 +148,8 @@ fn sync_primary_from_bar0(cfg: &mut Config) {
         cfg.visibility = b0.visibility;
         cfg.window_grouping = b0.window_grouping;
         cfg.badge_color = b0.badge_color.clone();
+        cfg.custom_bg_enabled = b0.custom_bg_enabled;
+        cfg.custom_bg_color = b0.custom_bg_color.clone();
         cfg.transparent_border = b0.transparent_border;
         cfg.bar_filter = b0.filter;
         cfg.icon_size = b0.icon_size;
@@ -222,7 +224,7 @@ fn build_ui(app: &adw::Application) {
         (ThemePreset::Liquid, "Liquid (Compositor)", "Pure transparent capsule for Lniri liquid-glass shaders"),
         (ThemePreset::LiquidLight, "Liquid Glass Light", "Translucent bright glass with specular rim"),
         (ThemePreset::LiquidDark, "Liquid Glass Dark", "Smoked dark glass with subtle edge sheen"),
-        (ThemePreset::Blur, "Frosted Blur", "Soft blurred dark backdrop with micro-grain"),
+        (ThemePreset::Blur, "Blur", "Smooth blurred backdrop with no edge lights"),
         (ThemePreset::Transparent, "Transparent", "Clear background with optional 1px glass border"),
         (ThemePreset::TotalDark, "Total Dark", "Solid obsidian matte dock"),
         (ThemePreset::TotalLight, "Total Light", "Crisp solid alabaster light dock"),
@@ -267,6 +269,65 @@ fn build_ui(app: &adw::Application) {
         theme_group.add(&row);
     }
 
+    let solid_bg_group = adw::PreferencesGroup::builder()
+        .title("Solid Background")
+        .description("Choose a custom solid background color for the selected dock bar.")
+        .build();
+    let custom_bg_switch = adw::SwitchRow::builder()
+        .title("Custom Solid Background")
+        .subtitle("Override theme background with your chosen solid color")
+        .build();
+    {
+        let cfg_c = cfg.clone();
+        let sel_c = selected_bar.clone();
+        let upd_c = updating.clone();
+        let toast_c = toast_overlay.clone();
+        custom_bg_switch.connect_active_notify(move |sw| {
+            if upd_c.get() {
+                return;
+            }
+            let enabled = sw.is_active();
+            mutate_selected_bar(&cfg_c, &sel_c, &toast_c, "Saved background mode", |b| {
+                b.custom_bg_enabled = enabled;
+            });
+        });
+    }
+    let bg_color_row = adw::ActionRow::builder()
+        .title("Background Color")
+        .subtitle("Solid dock background color when enabled")
+        .build();
+    #[allow(deprecated)]
+    let bg_color_btn = gtk4::ColorButton::new();
+    bg_color_btn.set_title("Select Dock Background Color");
+    bg_color_btn.set_use_alpha(false);
+    bg_color_btn.set_valign(gtk4::Align::Center);
+    bg_color_row.add_suffix(&bg_color_btn);
+    {
+        let cfg_c = cfg.clone();
+        let sel_c = selected_bar.clone();
+        let upd_c = updating.clone();
+        let toast_c = toast_overlay.clone();
+        #[allow(deprecated)]
+        bg_color_btn.connect_rgba_notify(move |btn| {
+            if upd_c.get() {
+                return;
+            }
+            let rgba = btn.rgba();
+            let hex = format!(
+                "#{:02x}{:02x}{:02x}",
+                (rgba.red().clamp(0.0, 1.0) * 255.0).round() as u8,
+                (rgba.green().clamp(0.0, 1.0) * 255.0).round() as u8,
+                (rgba.blue().clamp(0.0, 1.0) * 255.0).round() as u8
+            );
+            mutate_selected_bar(&cfg_c, &sel_c, &toast_c, "Saved background color", |b| {
+                b.custom_bg_color = hex;
+                b.custom_bg_enabled = true;
+            });
+        });
+    }
+    solid_bg_group.add(&custom_bg_switch);
+    solid_bg_group.add(&bg_color_row);
+
     let border_group = adw::PreferencesGroup::builder()
         .title("Transparent Options")
         .build();
@@ -292,6 +353,7 @@ fn build_ui(app: &adw::Application) {
     border_group.add(&border_row);
 
     appearance_page.add(&theme_group);
+    appearance_page.add(&solid_bg_group);
     appearance_page.add(&border_group);
 
     // ------------------------------------------------------------------
@@ -940,6 +1002,8 @@ fn build_ui(app: &adw::Application) {
         let sel_c = selected_bar.clone();
         let upd_c = updating.clone();
         let theme_radios_c = theme_radios.clone();
+        let custom_bg_switch_c = custom_bg_switch.clone();
+        let bg_color_btn_c = bg_color_btn.clone();
         let border_row_c = border_row.clone();
         let filter_radios_c = filter_radios.clone();
         let pos_radios_c = pos_radios.clone();
@@ -967,6 +1031,10 @@ fn build_ui(app: &adw::Application) {
                 }
             }
             border_row_c.set_active(bar.transparent_border);
+            custom_bg_switch_c.set_active(bar.custom_bg_enabled);
+            let bg_rgba = parse_hex_color(&bar.custom_bg_color).unwrap_or([0.09, 0.09, 0.11, 1.0]);
+            #[allow(deprecated)]
+            bg_color_btn_c.set_rgba(&gdk::RGBA::new(bg_rgba[0], bg_rgba[1], bg_rgba[2], 1.0));
 
             for (fmode, r) in &filter_radios_c {
                 if *fmode == bar.filter {
