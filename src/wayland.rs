@@ -1069,10 +1069,18 @@ impl PointerHandler for App {
                 PointerEventKind::Press { button, .. } => {
                     if let Some(idx) = target_idx {
                         if button == BTN_LEFT {
-                            self.bars[idx].dock.on_left_click();
+                            self.bars[idx].dock.on_left_press();
                             self.bars[idx].need_redraw = true;
                         } else if button == BTN_RIGHT {
                             self.bars[idx].dock.on_right_click();
+                            self.bars[idx].need_redraw = true;
+                        }
+                    }
+                }
+                PointerEventKind::Release { button, .. } => {
+                    if let Some(idx) = target_idx {
+                        if button == BTN_LEFT {
+                            self.bars[idx].dock.on_left_release();
                             self.bars[idx].need_redraw = true;
                         }
                     }

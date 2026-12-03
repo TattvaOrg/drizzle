@@ -42,6 +42,13 @@ pub enum MenuAction {
 }
 
 #[derive(Debug, Clone)]
+pub struct DragState {
+    pub app_id: String,
+    pub start_axis: f32,
+    pub active: bool,
+}
+
+#[derive(Debug, Clone)]
 pub struct ContextMenu {
     pub app_id: String,
     pub x: f32,
@@ -94,6 +101,7 @@ pub struct DockState {
     pub tooltip_axis: f32,
     pub context_menu: Option<ContextMenu>,
     pub window_switcher: Option<WindowSwitcher>,
+    pub drag_state: Option<DragState>,
     pub applet_rects: Vec<(AppletKind, [f32; 4])>,
     pub hovered_applet: Option<AppletKind>,
     pub clock_24h: bool,
@@ -139,6 +147,7 @@ impl DockState {
             tooltip_axis: 0.0,
             context_menu: None,
             window_switcher: None,
+            drag_state: None,
             applet_rects: Vec::new(),
             hovered_applet: None,
             clock_24h: true,
@@ -188,6 +197,7 @@ impl DockState {
             tooltip_axis: 0.0,
             context_menu: None,
             window_switcher: None,
+            drag_state: None,
             applet_rects: Vec::new(),
             hovered_applet: None,
             clock_24h: true,
@@ -324,6 +334,12 @@ impl DockState {
 
         let mut new_items = Vec::new();
         let mut seen_keys = Vec::new();
+        order_running.sort_by_key(|id| {
+            pinned_apps
+                .iter()
+                .position(|p| p.eq_ignore_ascii_case(id))
+                .unwrap_or(usize::MAX)
+        });
 
         if include_open {
             match self.config.window_grouping {
@@ -940,6 +956,33 @@ impl DockState {
         self.pointer_x = x;
         self.pointer_y = y;
         self.pointer_inside = true;
+
+        if let Some(drag) = &mut self.drag_state {
+            let vertical = self.config.position.is_vertical();
+            let pointer_main = if vertical { y } else { x };
+            if !drag.active && (pointer_main - drag.start_axis).abs() > 10.0 {
+                drag.active = true;
+            }
+            if drag.active {
+                let app_id = drag.app_id.clone();
+                if let Some(cur_idx) = self
+                    .items
+                    .iter()
+                    .position(|i| i.app_id.eq_ignore_ascii_case(&app_id))
+                {
+                    if cur_idx > 0
+                        && pointer_main < self.items[cur_idx - 1].center_axis + self.config.icon_size * 0.15
+                    {
+                        self.move_item(&app_id, -1);
+                    } else if cur_idx + 1 < self.items.len()
+                        && pointer_main > self.items[cur_idx + 1].center_axis - self.config.icon_size * 0.15
+                    {
+                        self.move_item(&app_id, 1);
+                    }
+                }
+            }
+        }
+
         self.animating = true;
     }
 
@@ -947,7 +990,39 @@ impl DockState {
         self.pointer_inside = false;
         self.hovered_index = None;
         self.window_switcher = None;
+        self.drag_state = None;
         self.animating = true;
+    }
+
+    pub fn on_left_press(&mut self) {
+        if self.window_switcher.is_some()
+            || self.context_menu.is_some()
+            || self.hovered_applet.is_some()
+            || !self.config.drag_reorder_enabled
+        {
+            self.on_left_click();
+            return;
+        }
+        if let Some(idx) = self.hovered_index {
+            let vertical = self.config.position.is_vertical();
+            let pointer_main = if vertical { self.pointer_y } else { self.pointer_x };
+            self.drag_state = Some(DragState {
+                app_id: self.items[idx].app_id.clone(),
+                start_axis: pointer_main,
+                active: false,
+            });
+            self.animating = true;
+        }
+    }
+
+    pub fn on_left_release(&mut self) {
+        if let Some(drag) = self.drag_state.take() {
+            if !drag.active {
+                self.on_left_click();
+            } else {
+                self.animating = true;
+            }
+        }
     }
 
     pub fn on_left_click(&mut self) {
