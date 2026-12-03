@@ -19,7 +19,7 @@
   - `liquid` (Default: compositor-backed transparent dock for `lniri` `layer-rule` liquid-glass shaders)
   - `liquid-light` (Ultraclear bright frosted glass with directional specular rim and inner edge refraction)
   - `liquid-dark` (Ultraclear smoked dark glass with translucent rim highlight)
-  - `blur` (Frosted blurred dark glass with subtle micro-grain)
+  - `blur` (Clean smooth blurred backdrop without edge lights)
   - `transparent` (`-n border` for pure transparent with no border, `-y border` for transparent with a 1px glass border)
   - `total-dark` (Solid deep obsidian matte dock)
   - `total-light` (Solid crisp alabaster light dock)
@@ -130,7 +130,7 @@ drizzle settings
 
 The Settings app adapts automatically to your system Light and Dark theme and organizes every option into four panes:
 
-- **Appearance**: Switch between all 7 themes (`Liquid`, `Liquid Glass Light`, `Liquid Glass Dark`, `Frosted Blur`, `Transparent`, `Total Dark`, `Total Light`) and toggle the 1px glass border for `Transparent`.
+- **Appearance**: Switch between all 7 themes (`Liquid`, `Liquid Glass Light`, `Liquid Glass Dark`, `Blur`, `Transparent`, `Total Dark`, `Total Light`), pick a custom solid dock background color, and toggle the 1px glass border for `Transparent`.
 - **Layout**: Manage multiple independent bars (`Add Bar` / `Remove Bar`, e.g. `Bar 1` for `Pinned Only` and `Bar 2` for `Open Apps Only`), anchor each bar to `Bottom`, `Top`, `Left`, or `Right`, choose `Always Show`, `Smart Hide`, or `Auto Hide`, and configure multi-window grouping (`Badge Count` with custom badge color or `Separate Icons`).
 - **Motion**: Adjust base icon size, hover magnification scale, launch bounce, and animation speed.
 - **System**: Start, stop, or restart the dock daemon, toggle autostart on login, and pin or unpin applications.
@@ -143,7 +143,7 @@ drizzle gui                      Open the Drizzle Settings GUI (alias: settings)
 drizzle liquid                   Switch to compositor Liquid Glass theme (default)
 drizzle liquid light             Switch to Liquid Glass Light theme
 drizzle liquid dark              Switch to Liquid Glass Dark theme
-drizzle blur                     Switch to frosted Blur theme
+drizzle blur                     Switch to clean Blur theme
 drizzle transparent -n border    Totally transparent dock with no border
 drizzle transparent -y border    Totally transparent dock with a 1px glass border
 drizzle dark                     Switch to Total Dark theme
@@ -154,6 +154,7 @@ drizzle smart-hide           Enable smart auto-hide (hides when a window is open
 drizzle autohide             Enable auto-hide mode
 drizzle grouping <mode>      Multi-window mode: 'badge' (default) or 'separate'
 drizzle badge-color <hex>    Set top-right window count badge color (e.g. #ef4444)
+drizzle bg-color <hex|off>     Set custom solid dock background color (e.g. #1e293b) or disable
 drizzle filter <mode>        Bar content filter: all, pinned-only, open-only, workspace-focused
 drizzle size <px>            Set base icon size (28 - 96)
 drizzle magnify <scale|off>  Set magnification scale (e.g. 1.55) or off

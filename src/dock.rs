@@ -1049,7 +1049,32 @@ impl DockState {
             colors.border_bottom[3] = 0.0;
         }
 
+        if self.config.custom_bg_enabled {
+            if let Some(bg) = parse_hex_color(&self.config.custom_bg_color) {
+                let solid = [bg[0], bg[1], bg[2], 0.96];
+                colors.bg = solid;
+                colors.bg_top = solid;
+                colors.is_glass = 0.0;
+                colors.inner_glow = [0.0, 0.0, 0.0, 0.0];
+                let lum = 0.299 * bg[0] + 0.587 * bg[1] + 0.114 * bg[2];
+                if lum > 0.60 {
+                    colors.border_top = [0.0, 0.0, 0.0, 0.14];
+                    colors.border_bottom = [0.0, 0.0, 0.0, 0.14];
+                    colors.divider = [0.08, 0.09, 0.12, 0.22];
+                    colors.dot_inactive = [0.10, 0.11, 0.14, 0.45];
+                    colors.dot_active = [0.06, 0.07, 0.10, 0.94];
+                } else {
+                    colors.border_top = [1.0, 1.0, 1.0, 0.16];
+                    colors.border_bottom = [1.0, 1.0, 1.0, 0.10];
+                    colors.divider = [1.0, 1.0, 1.0, 0.22];
+                    colors.dot_inactive = [1.0, 1.0, 1.0, 0.48];
+                    colors.dot_active = [1.0, 1.0, 1.0, 0.96];
+                }
+            }
+        }
+
         let draw_pill_shader = match self.config.theme {
+            _ if self.config.custom_bg_enabled => true,
             ThemePreset::Liquid => false,
             ThemePreset::Transparent => self.config.transparent_border,
             _ => true,
