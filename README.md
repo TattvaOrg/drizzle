@@ -35,6 +35,7 @@
   - Live-reloading `drizzle` CLI commands over a UNIX socket without restarting the dock.
   - Native GTK4 + libadwaita settings app (`drizzle gui` / `drizzle settings` or **Drizzle Settings** in your app launcher) with custom SVG icons and automatic Light/Dark mode.
 
+<!-- 
 ```
  ┃   . Per-Theme Overhead
  ┃
@@ -55,6 +56,7 @@
  ┃                           │ uniforms)    │                                    │
  ┃
 ```
+-->
 
 ## Installation
 
