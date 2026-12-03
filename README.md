@@ -35,6 +35,27 @@
   - Live-reloading `drizzle` CLI commands over a UNIX socket without restarting the dock.
   - Native GTK4 + libadwaita settings app (`drizzle gui` / `drizzle settings` or **Drizzle Settings** in your app launcher) with custom SVG icons and automatic Light/Dark mode.
 
+```
+ ┃   . Per-Theme Overhead
+ ┃
+ ┃    Theme                  │ Extra        │ CPU / Screencopy			 │ GPU Shader Work
+ ┃                           │ Backdrop RAM │                                    │
+ ┃    ───────────────────────┼──────────────┼────────────────────────────────────┼─────────────────────────────────────────────
+ ┃    Liquid (Compositor)    │ 0 B          │ None (offloaded to lniri)          │ Pill shader skipped (draw_pill_shader =
+ ┃                           │              │                                    │ false in src/dock.rs)
+ ┃    Transparent            │ 0 B          │ None                               │ Skipped if transparent_border = false;
+ ┃                           │              │                                    │ border-only SDF if true
+ ┃    Solid (TotalDark,      │ 0 B          │ None                               │ Single-pass rounded-rect fill + shadow +
+ ┃    TotalLight, custom_bg) │              │                                    │ border (is_glass = 0.0)
+ ┃    Blur                   │ ~1 MB at 1×  │ zwlr_screencopy every 250ms (4 Hz) │ Single-pass 9-tap sample_backdrop_blur
+ ┃                           │ scale*       │ when visible			 │(is_glass = 2.0)
+ ┃    Liquid Glass           │ ~1 MB at 1×  │ zwlr_screencopy every 250ms (4 Hz) │ Single-pass RGB lens refraction + optional
+ ┃                           │ scale* (+ 20 │ when visible			 │ 9-tap frost + specular rim (is_glass = 1.0)
+ ┃                           │ B for 5 f32  │                                    │
+ ┃                           │ uniforms)    │                                    │
+ ┃
+```
+
 ## Installation
 
 ### Quick Install
