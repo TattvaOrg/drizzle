@@ -36,6 +36,14 @@ impl DockPosition {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AppletKind {
+    AppLauncher,
+    SystemMonitor,
+    Clock,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "kebab-case")]
 pub enum BarAlignment {
@@ -244,6 +252,7 @@ pub struct BarConfig {
     pub bottom_margin: f32,
     pub icon_spacing: f32,
     pub liquid_glass: LiquidGlassParams,
+    pub applets: Vec<AppletKind>,
     pub pinned_apps: Vec<String>,
 }
 
@@ -274,6 +283,7 @@ impl Default for BarConfig {
             bottom_margin: 10.0,
             icon_spacing: 10.0,
             liquid_glass: LiquidGlassParams::default(),
+            applets: Vec::new(),
             pinned_apps: Vec::new(),
         }
     }
@@ -303,6 +313,7 @@ pub struct Config {
     pub bottom_margin: f32,
     pub icon_spacing: f32,
     pub liquid_glass: LiquidGlassParams,
+    pub applets: Vec<AppletKind>,
     pub pinned_apps: Vec<String>,
     pub bars: Vec<BarConfig>,
 }
@@ -331,6 +342,7 @@ impl Default for Config {
             bottom_margin: 10.0,
             icon_spacing: 10.0,
             liquid_glass: LiquidGlassParams::default(),
+            applets: Vec::new(),
             pinned_apps: Vec::new(),
             bars: Vec::new(),
         }
@@ -364,6 +376,7 @@ impl Config {
             bottom_margin: self.bottom_margin,
             icon_spacing: self.icon_spacing,
             liquid_glass: self.liquid_glass,
+            applets: self.applets.clone(),
             pinned_apps: self.pinned_apps.clone(),
         }
     }
@@ -399,6 +412,7 @@ impl Config {
                 bottom_margin: bar.bottom_margin,
                 icon_spacing: bar.icon_spacing,
                 liquid_glass: bar.liquid_glass,
+                applets: bar.applets.clone(),
                 pinned_apps: bar.pinned_apps.clone(),
                 bars: Vec::new(),
             });

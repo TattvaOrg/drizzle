@@ -1,7 +1,7 @@
 use crate::cli;
 use crate::config::{
-    parse_hex_color, BarAlignment, BarConfig, BarFilter, Config, DockPosition, LiquidGlassParams,
-    ThemePreset, VisibilityMode, WindowGroupingMode,
+    parse_hex_color, AppletKind, BarAlignment, BarConfig, BarFilter, Config, DockPosition,
+    LiquidGlassParams, ThemePreset, VisibilityMode, WindowGroupingMode,
 };
 use crate::ipc::{self, IpcCommand};
 use adw::prelude::*;
@@ -19,6 +19,7 @@ const SVG_APPEARANCE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox
 const SVG_LAYOUT: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><rect x="7" y="15" width="10" height="2.5" rx="1.25" fill="#000000" stroke="none"/></svg>"##;
 const SVG_MOTION: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17c3-7 5-10 8-10s5 3 8 10"/><circle cx="12" cy="7" r="2" fill="#000000" stroke="none"/></svg>"##;
 const SVG_SYSTEM: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M4.93 4.93l2.12 2.12m9.9 9.9l2.12 2.12M2 12h3m14 0h3M4.93 19.07l2.12-2.12m9.9-9.9l2.12-2.12"/></svg>"##;
+const SVG_APPLETS: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000000" stroke-width="1.8" stroke-linejoin="round"><rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/></svg>"##;
 const SVG_PENCIL: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>"##;
 const SVG_TRASH: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg>"##;
 const SVG_REMOVE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>"##;
@@ -113,6 +114,7 @@ fn register_custom_icons() {
     let _ = std::fs::write(actions.join("drizzle-layout-symbolic.svg"), SVG_LAYOUT);
     let _ = std::fs::write(actions.join("drizzle-motion-symbolic.svg"), SVG_MOTION);
     let _ = std::fs::write(actions.join("drizzle-system-symbolic.svg"), SVG_SYSTEM);
+    let _ = std::fs::write(actions.join("drizzle-applets-symbolic.svg"), SVG_APPLETS);
     let _ = std::fs::write(apps.join("drizzle.svg"), SVG_APP_ICON);
 
     // Also update standard XDG hicolor icon so the dock & launcher immediately pick up the logo
@@ -211,6 +213,7 @@ fn sync_primary_from_bar0(cfg: &mut Config) {
         cfg.bottom_margin = b0.bottom_margin;
         cfg.icon_spacing = b0.icon_spacing;
         cfg.liquid_glass = b0.liquid_glass;
+        cfg.applets = b0.applets.clone();
         cfg.pinned_apps = b0.pinned_apps.clone();
     }
 }
@@ -276,8 +279,6 @@ fn build_ui(app: &adw::Application) {
         (ThemePreset::LiquidGlass, "Liquid Glass", "Adaptive refractive glass with specular meniscus & lens dispersion"),
         (ThemePreset::Blur, "Blur", "Smooth blurred backdrop with no edge lights"),
         (ThemePreset::Transparent, "Transparent", "Clear background with optional 1px glass border"),
-        (ThemePreset::TotalDark, "Total Dark", "Solid obsidian matte dock"),
-        (ThemePreset::TotalLight, "Total Light", "Crisp solid alabaster light dock"),
     ];
 
     let liquid_glass_group = adw::PreferencesGroup::builder()
@@ -1158,12 +1159,14 @@ fn build_ui(app: &adw::Application) {
     pins_group.add(&add_pin_row);
 
     let pin_rows: Rc<RefCell<Vec<adw::ActionRow>>> = Rc::new(RefCell::new(Vec::new()));
+    let rebuild_pins_slot: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
     let rebuild_pins: Rc<dyn Fn()> = {
         let cfg_c = cfg.clone();
         let sel_c = selected_bar.clone();
         let pins_g = pins_group.clone();
         let pin_rows_c = pin_rows.clone();
         let toast_c = toast_overlay.clone();
+        let slot_c = rebuild_pins_slot.clone();
 
         Rc::new(move || {
             for old in pin_rows_c.borrow_mut().drain(..) {
@@ -1177,26 +1180,78 @@ fn build_ui(app: &adw::Application) {
                     .map(|b| b.pinned_apps.clone())
                     .unwrap_or_default()
             };
-            for app_id in apps {
+            let total = apps.len();
+            for (pos, app_id) in apps.into_iter().enumerate() {
                 let row = adw::ActionRow::builder().title(&app_id).build();
+
+                let actions_box = gtk4::Box::new(Orientation::Horizontal, 2);
+                actions_box.set_valign(gtk4::Align::Center);
+
+                let up_btn = gtk4::Button::from_icon_name("go-up-symbolic");
+                up_btn.add_css_class("flat");
+                up_btn.set_tooltip_text(Some("Move Up"));
+                up_btn.set_sensitive(pos > 0);
+
+                let down_btn = gtk4::Button::from_icon_name("go-down-symbolic");
+                down_btn.add_css_class("flat");
+                down_btn.set_tooltip_text(Some("Move Down"));
+                down_btn.set_sensitive(pos + 1 < total);
+
                 let rm_btn = gtk4::Button::new();
                 rm_btn.set_child(Some(&svg_image(SVG_REMOVE, 14, 14, Some(adaptive_tint()))));
-                rm_btn.set_valign(gtk4::Align::Center);
                 rm_btn.add_css_class("flat");
                 rm_btn.set_tooltip_text(Some("Unpin"));
-                row.add_suffix(&rm_btn);
+
+                actions_box.append(&up_btn);
+                actions_box.append(&down_btn);
+                actions_box.append(&rm_btn);
+                row.add_suffix(&actions_box);
+
+                {
+                    let cfg_cc = cfg_c.clone();
+                    let sel_cc = sel_c.clone();
+                    let toast_cc = toast_c.clone();
+                    let slot_cc = slot_c.clone();
+                    up_btn.connect_clicked(move |_| {
+                        mutate_selected_bar(&cfg_cc, &sel_cc, &toast_cc, "Moved app up", |b| {
+                            if pos > 0 && pos < b.pinned_apps.len() {
+                                b.pinned_apps.swap(pos, pos - 1);
+                            }
+                        });
+                        if let Some(ref f) = *slot_cc.borrow() {
+                            f();
+                        }
+                    });
+                }
+                {
+                    let cfg_cc = cfg_c.clone();
+                    let sel_cc = sel_c.clone();
+                    let toast_cc = toast_c.clone();
+                    let slot_cc = slot_c.clone();
+                    down_btn.connect_clicked(move |_| {
+                        mutate_selected_bar(&cfg_cc, &sel_cc, &toast_cc, "Moved app down", |b| {
+                            if pos + 1 < b.pinned_apps.len() {
+                                b.pinned_apps.swap(pos, pos + 1);
+                            }
+                        });
+                        if let Some(ref f) = *slot_cc.borrow() {
+                            f();
+                        }
+                    });
+                }
 
                 let app_id_c = app_id.clone();
                 let cfg_cc = cfg_c.clone();
                 let sel_cc = sel_c.clone();
                 let toast_cc = toast_c.clone();
-                let pins_gg = pins_g.clone();
-                let row_c = row.clone();
+                let slot_cc = slot_c.clone();
                 rm_btn.connect_clicked(move |_| {
-                    pins_gg.remove(&row_c);
                     mutate_selected_bar(&cfg_cc, &sel_cc, &toast_cc, "Unpinned app", |b| {
                         b.pinned_apps.retain(|p| !p.eq_ignore_ascii_case(&app_id_c));
                     });
+                    if let Some(ref f) = *slot_cc.borrow() {
+                        f();
+                    }
                 });
 
                 pins_g.add(&row);
@@ -1204,6 +1259,7 @@ fn build_ui(app: &adw::Application) {
             }
         })
     };
+    *rebuild_pins_slot.borrow_mut() = Some(rebuild_pins.clone());
 
     {
         let entry_c = add_pin_row.clone();
@@ -1230,11 +1286,67 @@ fn build_ui(app: &adw::Application) {
     system_page.add(&pins_group);
 
     // ------------------------------------------------------------------
+    // Pane 5: Applets (App Launcher, Clock, System Monitor)
+    // ------------------------------------------------------------------
+    let applets_page = adw::PreferencesPage::new();
+    let applets_group = adw::PreferencesGroup::builder()
+        .title("Dock Applets")
+        .description("Add compact live widgets to the selected dock bar.")
+        .build();
+
+    let make_applet_switch = |title: &str, subtitle: &str, kind: AppletKind| -> adw::SwitchRow {
+        let row = adw::SwitchRow::builder()
+            .title(title)
+            .subtitle(subtitle)
+            .build();
+        let cfg_c = cfg.clone();
+        let sel_c = selected_bar.clone();
+        let upd_c = updating.clone();
+        let toast_c = toast_overlay.clone();
+        row.connect_active_notify(move |sw| {
+            if upd_c.get() {
+                return;
+            }
+            let enabled = sw.is_active();
+            mutate_selected_bar(&cfg_c, &sel_c, &toast_c, "Updated applets", |b| {
+                if enabled {
+                    if !b.applets.contains(&kind) {
+                        b.applets.push(kind);
+                    }
+                } else {
+                    b.applets.retain(|a| *a != kind);
+                }
+            });
+        });
+        applets_group.add(&row);
+        row
+    };
+
+    let applet_launcher_sw = make_applet_switch(
+        "App Launcher",
+        "Quick-launch button that opens your Wayland app launcher",
+        AppletKind::AppLauncher,
+    );
+    let applet_clock_sw = make_applet_switch(
+        "Clock",
+        "Compact live time pill in the dock (click to toggle 12h/24h)",
+        AppletKind::Clock,
+    );
+    let applet_sysmon_sw = make_applet_switch(
+        "System Monitor",
+        "Live CPU & RAM usage pill (reads /proc directly, ~0 RAM overhead)",
+        AppletKind::SystemMonitor,
+    );
+
+    applets_page.add(&applets_group);
+
+    // ------------------------------------------------------------------
     // Stack + Left Sidebar Navigation (zero top-left logo)
     // ------------------------------------------------------------------
     stack.add_named(&appearance_page, Some("appearance"));
     stack.add_named(&layout_page, Some("layout"));
     stack.add_named(&motion_page, Some("motion"));
+    stack.add_named(&applets_page, Some("applets"));
     stack.add_named(&system_page, Some("system"));
 
     let sidebar_list = gtk4::ListBox::new();
@@ -1246,6 +1358,7 @@ fn build_ui(app: &adw::Application) {
         ("appearance", "Appearance", "drizzle-appearance-symbolic"),
         ("layout", "Layout", "drizzle-layout-symbolic"),
         ("motion", "Motion", "drizzle-motion-symbolic"),
+        ("applets", "Applets", "drizzle-applets-symbolic"),
         ("system", "System", "drizzle-system-symbolic"),
     ];
 
@@ -1408,6 +1521,9 @@ fn build_ui(app: &adw::Application) {
         let mag_scale_c = mag_scale.clone();
         let bounce_switch_c = bounce_switch.clone();
         let speed_scale_c = speed_scale.clone();
+        let applet_launcher_c = applet_launcher_sw.clone();
+        let applet_clock_c = applet_clock_sw.clone();
+        let applet_sysmon_c = applet_sysmon_sw.clone();
         let rebuild_pins_c = rebuild_pins.clone();
 
         Rc::new(move || {
@@ -1471,6 +1587,9 @@ fn build_ui(app: &adw::Application) {
             mag_scale_c.set_value(bar.magnification_scale as f64);
             bounce_switch_c.set_active(bar.bounce_enabled);
             speed_scale_c.set_value(bar.animation_speed as f64);
+            applet_launcher_c.set_active(bar.applets.contains(&AppletKind::AppLauncher));
+            applet_clock_c.set_active(bar.applets.contains(&AppletKind::Clock));
+            applet_sysmon_c.set_active(bar.applets.contains(&AppletKind::SystemMonitor));
 
             upd_c.set(false);
             rebuild_pins_c();

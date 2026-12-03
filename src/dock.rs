@@ -1,6 +1,6 @@
 use crate::animation::{damp, gaussian_magnify, launch_bounce_offset, Spring};
 use crate::config::{
-    parse_hex_color, BarFilter, Config, DockPosition, LiquidGlassParams, ThemePreset,
+    parse_hex_color, AppletKind, BarFilter, Config, DockPosition, LiquidGlassParams, ThemePreset,
     VisibilityMode, WindowGroupingMode,
 };
 use crate::desktop::DesktopIndex;
@@ -8,7 +8,7 @@ use crate::icons::{IconImage, IconLoader};
 use crate::niri::{self, NiriEvent, NiriWindow, NiriWorkspace};
 use crate::renderer::Renderer;
 use std::collections::HashMap;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const PILL_PAD_MAIN: f32 = 14.0;
 const PILL_PAD_CROSS: f32 = 9.0;
@@ -36,6 +36,8 @@ pub struct DockItem {
 pub enum MenuAction {
     LaunchOrNewWindow,
     TogglePin,
+    MovePrev,
+    MoveNext,
     CloseWindow,
 }
 
@@ -92,6 +94,15 @@ pub struct DockState {
     pub tooltip_axis: f32,
     pub context_menu: Option<ContextMenu>,
     pub window_switcher: Option<WindowSwitcher>,
+    pub applet_rects: Vec<(AppletKind, [f32; 4])>,
+    pub hovered_applet: Option<AppletKind>,
+    pub clock_24h: bool,
+    pub last_applet_poll: Instant,
+    pub cached_clock: String,
+    pub cached_cpu_pct: u8,
+    pub cached_ram_pct: u8,
+    pub prev_cpu_idle: u64,
+    pub prev_cpu_total: u64,
 
     pub last_tick: Instant,
     pub animating: bool,
@@ -128,6 +139,15 @@ impl DockState {
             tooltip_axis: 0.0,
             context_menu: None,
             window_switcher: None,
+            applet_rects: Vec::new(),
+            hovered_applet: None,
+            clock_24h: true,
+            last_applet_poll: Instant::now() - Duration::from_secs(10),
+            cached_clock: "00:00".to_string(),
+            cached_cpu_pct: 0,
+            cached_ram_pct: 0,
+            prev_cpu_idle: 0,
+            prev_cpu_total: 0,
             last_tick: Instant::now(),
             animating: true,
         };
@@ -168,6 +188,15 @@ impl DockState {
             tooltip_axis: 0.0,
             context_menu: None,
             window_switcher: None,
+            applet_rects: Vec::new(),
+            hovered_applet: None,
+            clock_24h: true,
+            last_applet_poll: Instant::now() - Duration::from_secs(10),
+            cached_clock: "00:00".to_string(),
+            cached_cpu_pct: 0,
+            cached_ram_pct: 0,
+            prev_cpu_idle: 0,
+            prev_cpu_total: 0,
             last_tick: Instant::now(),
             animating: true,
         };
@@ -435,8 +464,103 @@ impl DockState {
         }
     }
 
+    fn applet_axis_len(&self, kind: AppletKind, vertical: bool) -> f32 {
+        let icon_size = self.config.icon_size;
+        if vertical {
+            match kind {
+                AppletKind::AppLauncher => icon_size * 0.85,
+                AppletKind::Clock => icon_size * 0.72,
+                AppletKind::SystemMonitor => icon_size * 0.90,
+            }
+        } else {
+            match kind {
+                AppletKind::AppLauncher => icon_size * 0.90,
+                AppletKind::Clock => icon_size * 1.45,
+                AppletKind::SystemMonitor => icon_size * 2.15,
+            }
+        }
+    }
+
+    fn total_applets_len(&self, vertical: bool) -> f32 {
+        if self.config.applets.is_empty() {
+            return 0.0;
+        }
+        let spacing = self.config.icon_spacing * 0.75;
+        let mut total = if self.items.is_empty() {
+            0.0
+        } else {
+            DIVIDER_GAP
+        };
+        for (i, &kind) in self.config.applets.iter().enumerate() {
+            total += self.applet_axis_len(kind, vertical);
+            if i + 1 < self.config.applets.len() {
+                total += spacing;
+            }
+        }
+        total
+    }
+
+    fn poll_applet_stats(&mut self) {
+        if self.config.applets.is_empty() {
+            return;
+        }
+        if self.last_applet_poll.elapsed() < Duration::from_secs(1) {
+            return;
+        }
+        self.last_applet_poll = Instant::now();
+
+        if self.config.applets.contains(&AppletKind::Clock) {
+            let fmt = if self.clock_24h { "+%H:%M" } else { "+%I:%M %p" };
+            if let Ok(out) = std::process::Command::new("date").arg(fmt).output() {
+                let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                if !s.is_empty() {
+                    self.cached_clock = s;
+                }
+            }
+        }
+
+        if self.config.applets.contains(&AppletKind::SystemMonitor) {
+            if let Ok(stat) = std::fs::read_to_string("/proc/stat") {
+                if let Some(cpu_line) = stat.lines().next() {
+                    let nums: Vec<u64> = cpu_line
+                        .split_whitespace()
+                        .skip(1)
+                        .filter_map(|v| v.parse::<u64>().ok())
+                        .collect();
+                    if nums.len() >= 4 {
+                        let idle = nums[3] + nums.get(4).copied().unwrap_or(0);
+                        let total: u64 = nums.iter().sum();
+                        let d_idle = idle.saturating_sub(self.prev_cpu_idle);
+                        let d_total = total.saturating_sub(self.prev_cpu_total);
+                        if d_total > 0 && self.prev_cpu_total > 0 {
+                            let busy = d_total.saturating_sub(d_idle);
+                            self.cached_cpu_pct = ((busy * 100) / d_total).min(100) as u8;
+                        }
+                        self.prev_cpu_idle = idle;
+                        self.prev_cpu_total = total;
+                    }
+                }
+            }
+            if let Ok(meminfo) = std::fs::read_to_string("/proc/meminfo") {
+                let mut total_kb = 0u64;
+                let mut avail_kb = 0u64;
+                for line in meminfo.lines() {
+                    if let Some(rest) = line.strip_prefix("MemTotal:") {
+                        total_kb = rest.split_whitespace().next().and_then(|v| v.parse().ok()).unwrap_or(0);
+                    } else if let Some(rest) = line.strip_prefix("MemAvailable:") {
+                        avail_kb = rest.split_whitespace().next().and_then(|v| v.parse().ok()).unwrap_or(0);
+                    }
+                }
+                if total_kb > 0 {
+                    let used = total_kb.saturating_sub(avail_kb);
+                    self.cached_ram_pct = ((used * 100) / total_kb).min(100) as u8;
+                }
+            }
+        }
+    }
+
     pub fn exact_pill_length(&self) -> f32 {
-        if self.items.is_empty() {
+        if self.items.is_empty() && self.config.applets.is_empty() {
             return 80.0;
         }
         let mut total = PILL_PAD_MAIN * 2.0;
@@ -455,7 +579,7 @@ impl DockState {
                 total += self.config.icon_spacing;
             }
         }
-        total
+        total + self.total_applets_len(self.config.position.is_vertical())
     }
 
     /// Computes the ideal LayerSurface `(width, height)` for the current mode.
@@ -509,6 +633,7 @@ impl DockState {
         let now = Instant::now();
         let dt = (now - self.last_tick).as_secs_f32().clamp(0.001, 0.05);
         self.last_tick = now;
+        self.poll_applet_stats();
 
         let speed = self.config.animation_speed;
         let hide_target = if self.should_hide() { 1.0 } else { 0.0 };
@@ -607,9 +732,10 @@ impl DockState {
             approx_axis += w + spacing;
         }
 
-        if self.items.is_empty() {
+        if self.items.is_empty() && self.config.applets.is_empty() {
             total_len = 80.0;
         }
+        total_len += self.total_applets_len(vertical);
 
         if self.pill_length_smoothed < 1.0 {
             self.pill_length_smoothed = total_len;
@@ -716,6 +842,39 @@ impl DockState {
         }
 
         self.hovered_index = new_hovered;
+        self.applet_rects.clear();
+        self.hovered_applet = None;
+        if !self.config.applets.is_empty() {
+            if !self.items.is_empty() {
+                cursor_axis += DIVIDER_GAP;
+            }
+            let ap_spacing = self.config.icon_spacing * 0.75;
+            let cross_h = (icon_size * 0.82).max(28.0);
+            for (i, &kind) in self.config.applets.iter().enumerate() {
+                let len = self.applet_axis_len(kind, vertical);
+                let rect = if vertical {
+                    let rx = self.pill_rect[0] + (self.pill_rect[2] - icon_size * 0.88) * 0.5;
+                    [rx, cursor_axis, icon_size * 0.88, len]
+                } else {
+                    let ry = self.pill_rect[1] + (self.pill_rect[3] - cross_h) * 0.5;
+                    [cursor_axis, ry, len, cross_h]
+                };
+                if self.pointer_inside
+                    && self.context_menu.is_none()
+                    && self.pointer_x >= rect[0]
+                    && self.pointer_x <= rect[0] + rect[2]
+                    && self.pointer_y >= rect[1]
+                    && self.pointer_y <= rect[1] + rect[3]
+                {
+                    self.hovered_applet = Some(kind);
+                }
+                self.applet_rects.push((kind, rect));
+                cursor_axis += len;
+                if i + 1 < self.config.applets.len() {
+                    cursor_axis += ap_spacing;
+                }
+            }
+        }
         self.update_window_switcher();
         let target_tt_alpha = if self.hovered_index.is_some()
             && self.context_menu.is_none()
@@ -809,6 +968,11 @@ impl DockState {
             return;
         }
 
+        if let Some(kind) = self.hovered_applet {
+            self.activate_applet(kind);
+            return;
+        }
+
         let Some(idx) = self.hovered_index else {
             return;
         };
@@ -857,6 +1021,21 @@ impl DockState {
             entries.push(("Unpin from Dock".to_string(), MenuAction::TogglePin));
         } else {
             entries.push(("Pin to Dock".to_string(), MenuAction::TogglePin));
+        }
+        if self.items.len() > 1 {
+            let vertical = self.config.position.is_vertical();
+            if idx > 0 {
+                entries.push((
+                    if vertical { "Move Up" } else { "Move Left" }.to_string(),
+                    MenuAction::MovePrev,
+                ));
+            }
+            if idx + 1 < self.items.len() {
+                entries.push((
+                    if vertical { "Move Down" } else { "Move Right" }.to_string(),
+                    MenuAction::MoveNext,
+                ));
+            }
         }
         if !item.window_ids.is_empty() {
             entries.push(("Close Window".to_string(), MenuAction::CloseWindow));
@@ -913,6 +1092,8 @@ impl DockState {
                 }
             }
             MenuAction::TogglePin => self.toggle_pin(app_id),
+            MenuAction::MovePrev => self.move_item(app_id, -1),
+            MenuAction::MoveNext => self.move_item(app_id, 1),
             MenuAction::CloseWindow => {
                 if let Some(item) = self
                     .items
@@ -941,6 +1122,95 @@ impl DockState {
         let _ = self.config.save();
         self.rebuild_items();
         self.animating = true;
+    }
+
+    fn move_item(&mut self, app_id: &str, delta: isize) {
+        let mut order: Vec<String> = self.items.iter().map(|i| i.app_id.clone()).collect();
+        for p in &self.config.pinned_apps {
+            if !order.iter().any(|o| o.eq_ignore_ascii_case(p)) {
+                order.push(p.clone());
+            }
+        }
+        if let Some(pos) = order.iter().position(|p| p.eq_ignore_ascii_case(app_id)) {
+            let target =
+                (pos as isize + delta).clamp(0, order.len().saturating_sub(1) as isize) as usize;
+            if target != pos {
+                order.swap(pos, target);
+                self.config.pinned_apps = order.clone();
+                let mut disk_cfg = Config::load();
+                if disk_cfg.bars.is_empty() {
+                    disk_cfg.pinned_apps = order;
+                } else {
+                    for bar in &mut disk_cfg.bars {
+                        if bar.position == self.config.position
+                            && bar.filter == self.config.bar_filter
+                        {
+                            bar.pinned_apps = order.clone();
+                        }
+                    }
+                    if let Some(b0) = disk_cfg.bars.first() {
+                        disk_cfg.pinned_apps = b0.pinned_apps.clone();
+                    }
+                }
+                let _ = disk_cfg.save();
+                self.rebuild_items();
+                self.animating = true;
+            }
+        }
+    }
+
+    fn activate_applet(&mut self, kind: AppletKind) {
+        match kind {
+            AppletKind::Clock => {
+                self.clock_24h = !self.clock_24h;
+                self.last_applet_poll = Instant::now() - Duration::from_secs(10);
+                self.poll_applet_stats();
+                self.animating = true;
+            }
+            AppletKind::AppLauncher => {
+                for bin in ["fuzzel", "wofi", "rofi", "tofi-drun", "anyrun", "sherlock", "vicinae"] {
+                    let ok = std::process::Command::new("which")
+                        .arg(bin)
+                        .output()
+                        .map(|o| o.status.success())
+                        .unwrap_or(false);
+                    if ok {
+                        let cmd = match bin {
+                            "wofi" => {
+                                vec!["wofi".to_string(), "--show".to_string(), "drun".to_string()]
+                            }
+                            "rofi" => {
+                                vec!["rofi".to_string(), "-show".to_string(), "drun".to_string()]
+                            }
+                            other => vec![other.to_string()],
+                        };
+                        niri::spawn_command(cmd);
+                        break;
+                    }
+                }
+            }
+            AppletKind::SystemMonitor => {
+                for (bin, args) in [
+                    ("missioncenter", vec![]),
+                    ("gnome-system-monitor", vec![]),
+                    ("kitty", vec!["-e", "btop"]),
+                    ("alacritty", vec!["-e", "btop"]),
+                    ("foot", vec!["btop"]),
+                ] {
+                    let ok = std::process::Command::new("which")
+                        .arg(bin)
+                        .output()
+                        .map(|o| o.status.success())
+                        .unwrap_or(false);
+                    if ok {
+                        let mut cmd = vec![bin.to_string()];
+                        cmd.extend(args.into_iter().map(|s| s.to_string()));
+                        niri::spawn_command(cmd);
+                        break;
+                    }
+                }
+            }
+        }
     }
 
     /// Returns the interactive input rectangle `(x, y, width, height)` for Wayland `wl_region`.
@@ -1233,6 +1503,88 @@ impl DockState {
                     text_col,
                     false,
                 );
+            }
+        }
+
+        // Render dock applets (App Launcher, Clock, System Monitor)
+        if !self.applet_rects.is_empty() {
+            if let Some(&(_, first_rect)) = self.applet_rects.first() {
+                if !self.items.is_empty() {
+                    if vertical {
+                        let div_x = self.pill_rect[0] + 12.0;
+                        let div_y = first_rect[1] - DIVIDER_GAP * 0.55;
+                        let div_w = (self.pill_rect[2] - 24.0).max(12.0);
+                        renderer.draw_solid_round_rect(vp, [div_x, div_y, div_w, 1.5], 0.75, colors.divider);
+                    } else {
+                        let div_x = first_rect[0] - DIVIDER_GAP * 0.55;
+                        let div_y = self.pill_rect[1] + 12.0;
+                        let div_h = (self.pill_rect[3] - 24.0).max(12.0);
+                        renderer.draw_solid_round_rect(vp, [div_x, div_y, 1.5, div_h], 0.75, colors.divider);
+                    }
+                }
+            }
+
+            let text_col = [1.0, 1.0, 1.0, 0.94];
+            for &(kind, rect) in &self.applet_rects {
+                let hovered = self.hovered_applet == Some(kind);
+                let bg_col = if hovered {
+                    [1.0, 1.0, 1.0, 0.22]
+                } else {
+                    [1.0, 1.0, 1.0, 0.10]
+                };
+                renderer.draw_solid_round_rect(vp, rect, 10.0, bg_col);
+                let cx = rect[0] + rect[2] * 0.5;
+                let cy = rect[1] + rect[3] * 0.5;
+                match kind {
+                    AppletKind::AppLauncher => {
+                        let cell = (rect[2].min(rect[3]) * 0.20).clamp(4.0, 7.0);
+                        let gap = cell * 0.55;
+                        let start_x = cx - cell - gap * 0.5;
+                        let start_y = cy - cell - gap * 0.5;
+                        for gx in 0..2 {
+                            for gy in 0..2 {
+                                renderer.draw_solid_round_rect(
+                                    vp,
+                                    [
+                                        start_x + gx as f32 * (cell + gap),
+                                        start_y + gy as f32 * (cell + gap),
+                                        cell,
+                                        cell,
+                                    ],
+                                    cell * 0.3,
+                                    text_col,
+                                );
+                            }
+                        }
+                    }
+                    AppletKind::Clock => {
+                        renderer.draw_text(
+                            vp,
+                            &self.cached_clock,
+                            cx,
+                            cy,
+                            if vertical { 11.0 } else { 13.0 },
+                            text_col,
+                            false,
+                        );
+                    }
+                    AppletKind::SystemMonitor => {
+                        let label = if vertical {
+                            format!("{}%", self.cached_cpu_pct)
+                        } else {
+                            format!("CPU {}%  RAM {}%", self.cached_cpu_pct, self.cached_ram_pct)
+                        };
+                        renderer.draw_text(
+                            vp,
+                            &label,
+                            cx,
+                            cy,
+                            if vertical { 10.5 } else { 11.5 },
+                            text_col,
+                            false,
+                        );
+                    }
+                }
             }
         }
 
