@@ -190,6 +190,8 @@ pub struct LiquidGlassParams {
     pub rim: f32,
     /// Corner roundness (0.0 = rounded rectangle, 1.0 = full capsule pill)
     pub roundness: f32,
+    /// Render app icons as monochrome glass squircles on the GPU (0 new PNGs)
+    pub glass_icons: bool,
 }
 
 impl LiquidGlassParams {
@@ -201,6 +203,7 @@ impl LiquidGlassParams {
             tint: 0.28,
             rim: 0.85,
             roundness: 0.95,
+            glass_icons: false,
         }
     }
 
@@ -212,6 +215,7 @@ impl LiquidGlassParams {
             tint: 0.15,
             rim: 0.95,
             roundness: 0.95,
+            glass_icons: false,
         }
     }
 
@@ -223,6 +227,7 @@ impl LiquidGlassParams {
             tint: 0.38,
             rim: 0.70,
             roundness: 0.95,
+            glass_icons: false,
         }
     }
 }

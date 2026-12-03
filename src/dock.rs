@@ -1143,7 +1143,23 @@ impl DockState {
             let w = icon_size * item.scale;
             if let Some(img) = self.loaded_icons.get(&item.icon_key) {
                 let tex = renderer.ensure_icon_texture(&item.icon_key, img);
-                renderer.draw_texture(vp, [item.draw_x, item.draw_y, w, w], tex, [1.0, 1.0, 1.0, 1.0]);
+                if self.config.theme == ThemePreset::LiquidGlass
+                    && self.config.liquid_glass.glass_icons
+                {
+                    renderer.draw_glass_icon(
+                        vp,
+                        [item.draw_x, item.draw_y, w, w],
+                        tex,
+                        [1.0, 1.0, 1.0, 1.0],
+                    );
+                } else {
+                    renderer.draw_texture(
+                        vp,
+                        [item.draw_x, item.draw_y, w, w],
+                        tex,
+                        [1.0, 1.0, 1.0, 1.0],
+                    );
+                }
             }
 
             if !item.window_ids.is_empty() {

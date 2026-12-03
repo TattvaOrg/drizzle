@@ -340,6 +340,44 @@ fn build_ui(app: &adw::Application) {
         |g, v| g.roundness = v,
     );
 
+    let lg_glass_icons_switch = adw::SwitchRow::builder()
+        .title("Monochrome Glass Icons")
+        .subtitle("Render app icons as translucent silver-glass squircles (0 new PNGs)")
+        .build();
+    {
+        let cfg_c = cfg.clone();
+        let sel_c = selected_bar.clone();
+        let upd_c = updating.clone();
+        let toast_c = toast_overlay.clone();
+        lg_glass_icons_switch.connect_active_notify(move |sw| {
+            if upd_c.get() {
+                return;
+            }
+            let enabled = sw.is_active();
+            let bar_index = {
+                let mut c = cfg_c.borrow_mut();
+                ensure_bars_populated(&mut c);
+                let idx = sel_c.get().min(c.bars.len().saturating_sub(1));
+                if let Some(b) = c.bars.get_mut(idx) {
+                    b.liquid_glass.glass_icons = enabled;
+                }
+                sync_primary_from_bar0(&mut c);
+                let _ = c.save();
+                idx
+            };
+            let params = cfg_c
+                .borrow()
+                .bars
+                .get(bar_index)
+                .map(|b| b.liquid_glass)
+                .unwrap_or_default();
+            if ipc::send_command(&IpcCommand::SetLiquidGlass { bar_index, params }).is_err() {
+                toast_c.add_toast(adw::Toast::new("Saved glass icons setting"));
+            }
+        });
+    }
+    liquid_glass_group.add(&lg_glass_icons_switch);
+
     let wire_lg_preset = |btn: &gtk4::Button, preset_params: LiquidGlassParams, label: &'static str| {
         let cfg_c = cfg.clone();
         let sel_c = selected_bar.clone();
@@ -351,6 +389,7 @@ fn build_ui(app: &adw::Application) {
         let r_tint = lg_tint_scale.clone();
         let r_rim = lg_rim_scale.clone();
         let r_round = lg_roundness_scale.clone();
+        let sw_glass_icons = lg_glass_icons_switch.clone();
         btn.connect_clicked(move |_| {
             upd_c.set(true);
             r_ref.set_value(preset_params.refraction as f64);
@@ -359,6 +398,7 @@ fn build_ui(app: &adw::Application) {
             r_tint.set_value(preset_params.tint as f64);
             r_rim.set_value(preset_params.rim as f64);
             r_round.set_value(preset_params.roundness as f64);
+            sw_glass_icons.set_active(preset_params.glass_icons);
             upd_c.set(false);
             mutate_selected_bar(&cfg_c, &sel_c, &toast_c, label, |b| {
                 b.liquid_glass = preset_params;
@@ -1164,6 +1204,7 @@ fn build_ui(app: &adw::Application) {
         let lg_tint_c = lg_tint_scale.clone();
         let lg_rim_c = lg_rim_scale.clone();
         let lg_round_c = lg_roundness_scale.clone();
+        let lg_glass_icons_c = lg_glass_icons_switch.clone();
         let custom_bg_switch_c = custom_bg_switch.clone();
         let bg_color_btn_c = bg_color_btn.clone();
         let border_row_c = border_row.clone();
@@ -1199,6 +1240,7 @@ fn build_ui(app: &adw::Application) {
             lg_tint_c.set_value(bar.liquid_glass.tint as f64);
             lg_rim_c.set_value(bar.liquid_glass.rim as f64);
             lg_round_c.set_value(bar.liquid_glass.roundness as f64);
+            lg_glass_icons_c.set_active(bar.liquid_glass.glass_icons);
             border_row_c.set_active(bar.transparent_border);
             custom_bg_switch_c.set_active(bar.custom_bg_enabled);
             let bg_rgba = parse_hex_color(&bar.custom_bg_color).unwrap_or([0.09, 0.09, 0.11, 1.0]);
