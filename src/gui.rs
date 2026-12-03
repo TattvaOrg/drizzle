@@ -497,51 +497,6 @@ fn build_ui(app: &adw::Application) {
         theme_group.add(&row);
     }
 
-    let align_row = adw::ActionRow::builder()
-        .title("Bar Alignment")
-        .subtitle("Anchor position along the selected screen edge")
-        .build();
-    let align_dropdown = gtk4::DropDown::from_strings(&["Center", "Left", "Right"]);
-    align_dropdown.set_valign(gtk4::Align::Center);
-    align_row.add_suffix(&align_dropdown);
-    theme_group.add(&align_row);
-
-    let set_align_labels = |dd: &gtk4::DropDown, pos: DockPosition, align: BarAlignment| {
-        let labels = if pos.is_vertical() {
-            ["Center", "Top", "Bottom"]
-        } else {
-            ["Center", "Left", "Right"]
-        };
-        let model = gtk4::StringList::new(&labels);
-        dd.set_model(Some(&model));
-        let idx = match align {
-            BarAlignment::Center => 0,
-            BarAlignment::Start => 1,
-            BarAlignment::End => 2,
-        };
-        dd.set_selected(idx);
-    };
-
-    {
-        let cfg_c = cfg.clone();
-        let sel_c = selected_bar.clone();
-        let upd_c = updating.clone();
-        let toast_c = toast_overlay.clone();
-        align_dropdown.connect_selected_notify(move |dd| {
-            if upd_c.get() {
-                return;
-            }
-            let align = match dd.selected() {
-                1 => BarAlignment::Start,
-                2 => BarAlignment::End,
-                _ => BarAlignment::Center,
-            };
-            mutate_selected_bar(&cfg_c, &sel_c, &toast_c, "Saved alignment", |b| {
-                b.alignment = align;
-            });
-        });
-    }
-
     let solid_bg_group = adw::PreferencesGroup::builder()
         .title("Custom Background")
         .description("Choose a custom solid or semi-transparent colored layer for the selected dock bar.")
@@ -737,6 +692,49 @@ fn build_ui(app: &adw::Application) {
     let pos_group = adw::PreferencesGroup::builder()
         .title("Screen Position")
         .build();
+    let align_row = adw::ActionRow::builder()
+        .title("Bar Alignment")
+        .subtitle("Anchor position along the selected screen edge")
+        .build();
+    let align_dropdown = gtk4::DropDown::from_strings(&["Center", "Left", "Right"]);
+    align_dropdown.set_valign(gtk4::Align::Center);
+    align_row.add_suffix(&align_dropdown);
+
+    let set_align_labels = |dd: &gtk4::DropDown, pos: DockPosition, align: BarAlignment| {
+        let labels = if pos.is_vertical() {
+            ["Center", "Top", "Bottom"]
+        } else {
+            ["Center", "Left", "Right"]
+        };
+        let model = gtk4::StringList::new(&labels);
+        dd.set_model(Some(&model));
+        let idx = match align {
+            BarAlignment::Center => 0,
+            BarAlignment::Start => 1,
+            BarAlignment::End => 2,
+        };
+        dd.set_selected(idx);
+    };
+
+    {
+        let cfg_c = cfg.clone();
+        let sel_c = selected_bar.clone();
+        let upd_c = updating.clone();
+        let toast_c = toast_overlay.clone();
+        align_dropdown.connect_selected_notify(move |dd| {
+            if upd_c.get() {
+                return;
+            }
+            let align = match dd.selected() {
+                1 => BarAlignment::Start,
+                2 => BarAlignment::End,
+                _ => BarAlignment::Center,
+            };
+            mutate_selected_bar(&cfg_c, &sel_c, &toast_c, "Saved alignment", |b| {
+                b.alignment = align;
+            });
+        });
+    }
     let positions = [
         (DockPosition::Bottom, "Bottom", "Horizontal bar centered at the bottom edge"),
         (DockPosition::Top, "Top", "Horizontal bar centered at the top edge"),
@@ -790,6 +788,7 @@ fn build_ui(app: &adw::Application) {
         pos_radios.push((pos, radio));
         pos_group.add(&row);
     }
+    pos_group.add(&align_row);
 
     let vis_group = adw::PreferencesGroup::builder()
         .title("Visibility Mode")

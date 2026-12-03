@@ -1,7 +1,7 @@
 use crate::animation::{damp, gaussian_magnify, launch_bounce_offset, Spring};
 use crate::config::{
-    parse_hex_color, AppletKind, BarFilter, Config, DockPosition, LiquidGlassParams, ThemePreset,
-    VisibilityMode, WindowGroupingMode,
+    parse_hex_color, AppletKind, BarAlignment, BarFilter, Config, DockPosition, LiquidGlassParams,
+    ThemePreset, VisibilityMode, WindowGroupingMode,
 };
 use crate::desktop::DesktopIndex;
 use crate::icons::{IconImage, IconLoader};
@@ -758,7 +758,17 @@ impl DockState {
             self.config.bottom_margin
         };
 
-        let pill_main = (main_len_surface - self.pill_length_smoothed) * 0.5;
+        let pill_main = if tight {
+            (main_len_surface - self.pill_length_smoothed) * 0.5
+        } else {
+            match self.config.alignment {
+                BarAlignment::Start => 12.0,
+                BarAlignment::End => {
+                    (main_len_surface - self.pill_length_smoothed - 12.0).max(0.0)
+                }
+                BarAlignment::Center => (main_len_surface - self.pill_length_smoothed) * 0.5,
+            }
+        };
         self.pill_rect = match pos {
             DockPosition::Bottom => {
                 let bottom = self.surface_height - edge_margin + hidden_offset;
