@@ -1049,25 +1049,45 @@ impl DockState {
             colors.border_bottom[3] = 0.0;
         }
 
+        let mut glass_params = self.config.liquid_glass;
         if self.config.custom_bg_enabled {
             if let Some(bg) = parse_hex_color(&self.config.custom_bg_color) {
-                let solid = [bg[0], bg[1], bg[2], 0.96];
-                colors.bg = solid;
-                colors.bg_top = solid;
-                colors.is_glass = 0.0;
-                colors.inner_glow = [0.0, 0.0, 0.0, 0.0];
+                let alpha = if self.config.custom_bg_semi_transparent {
+                    self.config.custom_bg_opacity.clamp(0.05, 0.95)
+                } else {
+                    0.96
+                };
+                let tinted = [bg[0], bg[1], bg[2], alpha];
+                colors.bg = tinted;
+                colors.bg_top = if self.config.custom_bg_semi_transparent {
+                    [
+                        (bg[0] + 0.08).min(1.0),
+                        (bg[1] + 0.08).min(1.0),
+                        (bg[2] + 0.08).min(1.0),
+                        (alpha + 0.06).min(0.96),
+                    ]
+                } else {
+                    tinted
+                };
+                if !self.config.custom_bg_semi_transparent {
+                    colors.is_glass = 0.0;
+                    colors.inner_glow = [0.0, 0.0, 0.0, 0.0];
+                } else if self.config.theme == ThemePreset::LiquidGlass {
+                    // Drive Liquid Glass tint strength from color thickness slider
+                    glass_params.tint = (alpha / 0.72).clamp(0.05, 1.0);
+                }
                 let lum = 0.299 * bg[0] + 0.587 * bg[1] + 0.114 * bg[2];
-                if lum > 0.60 {
+                if lum > 0.60 && (!self.config.custom_bg_semi_transparent || alpha > 0.45) {
                     colors.border_top = [0.0, 0.0, 0.0, 0.14];
                     colors.border_bottom = [0.0, 0.0, 0.0, 0.14];
                     colors.divider = [0.08, 0.09, 0.12, 0.22];
                     colors.dot_inactive = [0.10, 0.11, 0.14, 0.45];
                     colors.dot_active = [0.06, 0.07, 0.10, 0.94];
                 } else {
-                    colors.border_top = [1.0, 1.0, 1.0, 0.16];
-                    colors.border_bottom = [1.0, 1.0, 1.0, 0.10];
-                    colors.divider = [1.0, 1.0, 1.0, 0.22];
-                    colors.dot_inactive = [1.0, 1.0, 1.0, 0.48];
+                    colors.border_top = [1.0, 1.0, 1.0, 0.24];
+                    colors.border_bottom = [1.0, 1.0, 1.0, 0.12];
+                    colors.divider = [1.0, 1.0, 1.0, 0.24];
+                    colors.dot_inactive = [1.0, 1.0, 1.0, 0.50];
                     colors.dot_active = [1.0, 1.0, 1.0, 0.96];
                 }
             }
@@ -1111,7 +1131,7 @@ impl DockState {
                 radius,
                 pad,
                 &colors,
-                &self.config.liquid_glass,
+                &glass_params,
                 vertical,
                 pointer,
             );

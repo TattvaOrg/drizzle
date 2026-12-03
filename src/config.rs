@@ -36,6 +36,15 @@ impl DockPosition {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum BarAlignment {
+    #[default]
+    Center,
+    Start,
+    End,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ThemePreset {
@@ -217,12 +226,15 @@ pub struct BarConfig {
     pub filter: BarFilter,
     pub theme: ThemePreset,
     pub position: DockPosition,
+    pub alignment: BarAlignment,
     pub visibility: VisibilityMode,
     pub window_grouping: WindowGroupingMode,
     pub badge_color: String,
     pub transparent_border: bool,
     pub custom_bg_enabled: bool,
     pub custom_bg_color: String,
+    pub custom_bg_semi_transparent: bool,
+    pub custom_bg_opacity: f32,
     pub icon_size: f32,
     pub magnification_enabled: bool,
     pub magnification_scale: f32,
@@ -244,12 +256,15 @@ impl Default for BarConfig {
             filter: BarFilter::All,
             theme: ThemePreset::Liquid,
             position: DockPosition::Bottom,
+            alignment: BarAlignment::Center,
             visibility: VisibilityMode::AlwaysShow,
             window_grouping: WindowGroupingMode::Badge,
             badge_color: "#ef4444".to_string(),
             transparent_border: false,
             custom_bg_enabled: false,
             custom_bg_color: "#18181b".to_string(),
+            custom_bg_semi_transparent: false,
+            custom_bg_opacity: 0.45,
             icon_size: 48.0,
             magnification_enabled: true,
             magnification_scale: 1.55,
@@ -269,12 +284,15 @@ impl Default for BarConfig {
 pub struct Config {
     pub theme: ThemePreset,
     pub position: DockPosition,
+    pub alignment: BarAlignment,
     pub visibility: VisibilityMode,
     pub window_grouping: WindowGroupingMode,
     pub badge_color: String,
     pub transparent_border: bool,
     pub custom_bg_enabled: bool,
     pub custom_bg_color: String,
+    pub custom_bg_semi_transparent: bool,
+    pub custom_bg_opacity: f32,
     pub bar_filter: BarFilter,
     pub icon_size: f32,
     pub magnification_enabled: bool,
@@ -294,12 +312,15 @@ impl Default for Config {
         Self {
             theme: ThemePreset::Liquid,
             position: DockPosition::Bottom,
+            alignment: BarAlignment::Center,
             visibility: VisibilityMode::AlwaysShow,
             window_grouping: WindowGroupingMode::Badge,
             badge_color: "#ef4444".to_string(),
             transparent_border: false,
             custom_bg_enabled: false,
             custom_bg_color: "#18181b".to_string(),
+            custom_bg_semi_transparent: false,
+            custom_bg_opacity: 0.45,
             bar_filter: BarFilter::All,
             icon_size: 48.0,
             magnification_enabled: true,
@@ -325,12 +346,15 @@ impl Config {
             filter: self.bar_filter,
             theme: self.theme,
             position: self.position,
+            alignment: self.alignment,
             visibility: self.visibility,
             window_grouping: self.window_grouping,
             badge_color: self.badge_color.clone(),
             transparent_border: self.transparent_border,
             custom_bg_enabled: self.custom_bg_enabled,
             custom_bg_color: self.custom_bg_color.clone(),
+            custom_bg_semi_transparent: self.custom_bg_semi_transparent,
+            custom_bg_opacity: self.custom_bg_opacity,
             icon_size: self.icon_size,
             magnification_enabled: self.magnification_enabled,
             magnification_scale: self.magnification_scale,
@@ -356,12 +380,15 @@ impl Config {
             out.push(Config {
                 theme: bar.theme,
                 position: bar.position,
+                alignment: bar.alignment,
                 visibility: bar.visibility,
                 window_grouping: bar.window_grouping,
                 badge_color: bar.badge_color.clone(),
                 transparent_border: bar.transparent_border,
                 custom_bg_enabled: bar.custom_bg_enabled,
                 custom_bg_color: bar.custom_bg_color.clone(),
+                custom_bg_semi_transparent: bar.custom_bg_semi_transparent,
+                custom_bg_opacity: bar.custom_bg_opacity,
                 bar_filter: bar.filter,
                 icon_size: bar.icon_size,
                 magnification_enabled: bar.magnification_enabled,

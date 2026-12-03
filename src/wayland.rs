@@ -1,4 +1,4 @@
-use crate::config::{Config, DockPosition, ThemePreset};
+use crate::config::{BarAlignment, Config, DockPosition, ThemePreset};
 use crate::dock::DockState;
 use crate::ipc::{self, IpcCommand, IpcResponse};
 use crate::niri;
@@ -148,22 +148,40 @@ fn layer_namespace(theme: ThemePreset) -> &'static str {
     }
 }
 
-fn anchor_for_pos(pos: DockPosition) -> Anchor {
-    match pos {
-        DockPosition::Bottom => Anchor::BOTTOM,
-        DockPosition::Top => Anchor::TOP,
-        DockPosition::Left => Anchor::LEFT,
-        DockPosition::Right => Anchor::RIGHT,
+fn anchor_for_pos(pos: DockPosition, align: BarAlignment) -> Anchor {
+    match (pos, align) {
+        (DockPosition::Bottom, BarAlignment::Center) => Anchor::BOTTOM,
+        (DockPosition::Bottom, BarAlignment::Start) => Anchor::BOTTOM | Anchor::LEFT,
+        (DockPosition::Bottom, BarAlignment::End) => Anchor::BOTTOM | Anchor::RIGHT,
+        (DockPosition::Top, BarAlignment::Center) => Anchor::TOP,
+        (DockPosition::Top, BarAlignment::Start) => Anchor::TOP | Anchor::LEFT,
+        (DockPosition::Top, BarAlignment::End) => Anchor::TOP | Anchor::RIGHT,
+        (DockPosition::Left, BarAlignment::Center) => Anchor::LEFT,
+        (DockPosition::Left, BarAlignment::Start) => Anchor::LEFT | Anchor::TOP,
+        (DockPosition::Left, BarAlignment::End) => Anchor::LEFT | Anchor::BOTTOM,
+        (DockPosition::Right, BarAlignment::Center) => Anchor::RIGHT,
+        (DockPosition::Right, BarAlignment::Start) => Anchor::RIGHT | Anchor::TOP,
+        (DockPosition::Right, BarAlignment::End) => Anchor::RIGHT | Anchor::BOTTOM,
     }
 }
 
-fn apply_margin(layer: &LayerSurface, pos: DockPosition, margin: i32) {
-    match pos {
-        DockPosition::Bottom => layer.set_margin(0, 0, margin, 0),
-        DockPosition::Top => layer.set_margin(margin, 0, 0, 0),
-        DockPosition::Left => layer.set_margin(0, 0, 0, margin),
-        DockPosition::Right => layer.set_margin(0, margin, 0, 0),
-    }
+fn apply_margin(layer: &LayerSurface, pos: DockPosition, align: BarAlignment, margin: i32) {
+    let corner = 12;
+    let (top, right, bottom, left) = match (pos, align) {
+        (DockPosition::Bottom, BarAlignment::Center) => (0, 0, margin, 0),
+        (DockPosition::Bottom, BarAlignment::Start) => (0, 0, margin, corner),
+        (DockPosition::Bottom, BarAlignment::End) => (0, corner, margin, 0),
+        (DockPosition::Top, BarAlignment::Center) => (margin, 0, 0, 0),
+        (DockPosition::Top, BarAlignment::Start) => (margin, 0, 0, corner),
+        (DockPosition::Top, BarAlignment::End) => (margin, corner, 0, 0),
+        (DockPosition::Left, BarAlignment::Center) => (0, 0, 0, margin),
+        (DockPosition::Left, BarAlignment::Start) => (corner, 0, 0, margin),
+        (DockPosition::Left, BarAlignment::End) => (0, 0, corner, margin),
+        (DockPosition::Right, BarAlignment::Center) => (0, margin, 0, 0),
+        (DockPosition::Right, BarAlignment::Start) => (corner, margin, 0, 0),
+        (DockPosition::Right, BarAlignment::End) => (0, margin, corner, 0),
+    };
+    layer.set_margin(top, right, bottom, left);
 }
 
 struct BackdropCapture {
@@ -187,7 +205,7 @@ struct BarInstance {
     frame_pending: bool,
     need_redraw: bool,
     last_input_rect: (i32, i32, i32, i32),
-    last_layout: (DockPosition, u32, u32, i32),
+    last_layout: (DockPosition, BarAlignment, u32, u32, i32),
     backdrop: Option<BackdropCapture>,
     pending_cap_buf: Option<(wl_shm::Format, u32, u32, u32)>,
     capture_in_flight: bool,
@@ -209,6 +227,7 @@ impl BarInstance {
             DockState::new_without_default_pins(config)
         };
         let init_pos = dock.config.position;
+        let init_align = dock.config.alignment;
         let (init_w, init_h) = dock.desired_surface_size();
         dock.surface_width = init_w as f32;
         dock.surface_height = init_h as f32;
@@ -224,9 +243,9 @@ impl BarInstance {
             Some(init_ns),
             None,
         );
-        layer.set_anchor(anchor_for_pos(init_pos));
+        layer.set_anchor(anchor_for_pos(init_pos, init_align));
         layer.set_size(init_w, init_h);
-        apply_margin(&layer, init_pos, init_margin);
+        apply_margin(&layer, init_pos, init_align, init_margin);
         layer.set_exclusive_zone(-1);
         layer.set_keyboard_interactivity(KeyboardInteractivity::None);
         layer.commit();
@@ -242,7 +261,7 @@ impl BarInstance {
             frame_pending: false,
             need_redraw: true,
             last_input_rect: (0, 0, 0, 0),
-            last_layout: (init_pos, init_w, init_h, init_margin),
+            last_layout: (init_pos, init_align, init_w, init_h, init_margin),
             backdrop: None,
             pending_cap_buf: None,
             capture_in_flight: false,
@@ -276,6 +295,7 @@ impl BarInstance {
         self.dock.pill_length_smoothed = 0.0;
         self.dock.tick();
 
+        let align = self.dock.config.alignment;
         let margin = self.dock.desired_edge_margin();
         let surface = compositor_state.create_surface(qh);
         let layer = layer_shell.create_layer_surface(
@@ -285,28 +305,33 @@ impl BarInstance {
             Some(desired_ns),
             None,
         );
-        layer.set_anchor(anchor_for_pos(pos));
+        layer.set_anchor(anchor_for_pos(pos, align));
         layer.set_size(w, h);
-        apply_margin(&layer, pos, margin);
+        apply_margin(&layer, pos, align, margin);
         layer.set_exclusive_zone(-1);
         layer.set_keyboard_interactivity(KeyboardInteractivity::None);
         layer.commit();
 
         self.layer = layer;
-        self.last_layout = (pos, w, h, margin);
+        self.last_layout = (pos, align, w, h, margin);
         self.need_redraw = true;
     }
 
     fn apply_layer_layout(&mut self) {
         let pos = self.dock.config.position;
+        let align = self.dock.config.alignment;
         let (w, h) = self.dock.desired_surface_size();
         let margin = self.dock.desired_edge_margin();
-        let next = (pos, w, h, margin);
+        let next = (pos, align, w, h, margin);
         if next == self.last_layout {
             return;
         }
-        let size_changed = self.last_layout.1 != w || self.last_layout.2 != h;
+        let align_changed = self.last_layout.1 != align;
+        let size_changed = self.last_layout.2 != w || self.last_layout.3 != h;
         self.last_layout = next;
+        if align_changed {
+            self.layer.set_anchor(anchor_for_pos(pos, align));
+        }
         self.layer.set_size(w, h);
         if size_changed {
             self.dock.surface_width = w as f32;
@@ -315,7 +340,7 @@ impl BarInstance {
                 egl.resize(w as i32, h as i32);
             }
         }
-        apply_margin(&self.layer, pos, margin);
+        apply_margin(&self.layer, pos, align, margin);
         self.layer.commit();
     }
 
@@ -705,7 +730,11 @@ impl App {
             let (cap_x, cap_y, cap_w, cap_h) = if bar.dock.config.position.is_vertical() {
                 let cw = 84.min(out_w / 4).max(16);
                 let ch = (bar.dock.surface_height as i32).min(out_h).max(64);
-                let cy = ((out_h - ch) / 2).max(0);
+                let cy = match bar.dock.config.alignment {
+                    BarAlignment::Start => 12.min((out_h - ch).max(0)),
+                    BarAlignment::End => (out_h - ch - 12).max(0),
+                    BarAlignment::Center => ((out_h - ch) / 2).max(0),
+                };
                 let cx = if bar.dock.config.position == DockPosition::Left {
                     (bar.dock.surface_width as i32 + 4).min(out_w - cw).max(0)
                 } else {
@@ -715,7 +744,11 @@ impl App {
             } else {
                 let cw = (bar.dock.surface_width as i32).min(out_w).max(64);
                 let ch = 84.min(out_h / 4).max(16);
-                let cx = ((out_w - cw) / 2).max(0);
+                let cx = match bar.dock.config.alignment {
+                    BarAlignment::Start => 12.min((out_w - cw).max(0)),
+                    BarAlignment::End => (out_w - cw - 12).max(0),
+                    BarAlignment::Center => ((out_w - cw) / 2).max(0),
+                };
                 let cy = if bar.dock.config.position == DockPosition::Top {
                     (bar.dock.surface_height as i32 + 4).min(out_h - ch).max(0)
                 } else {

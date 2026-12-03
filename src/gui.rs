@@ -1,7 +1,7 @@
 use crate::cli;
 use crate::config::{
-    parse_hex_color, BarConfig, BarFilter, Config, DockPosition, LiquidGlassParams, ThemePreset,
-    VisibilityMode, WindowGroupingMode,
+    parse_hex_color, BarAlignment, BarConfig, BarFilter, Config, DockPosition, LiquidGlassParams,
+    ThemePreset, VisibilityMode, WindowGroupingMode,
 };
 use crate::ipc::{self, IpcCommand};
 use adw::prelude::*;
@@ -192,11 +192,14 @@ fn sync_primary_from_bar0(cfg: &mut Config) {
     if let Some(b0) = cfg.bars.first() {
         cfg.theme = b0.theme;
         cfg.position = b0.position;
+        cfg.alignment = b0.alignment;
         cfg.visibility = b0.visibility;
         cfg.window_grouping = b0.window_grouping;
         cfg.badge_color = b0.badge_color.clone();
         cfg.custom_bg_enabled = b0.custom_bg_enabled;
         cfg.custom_bg_color = b0.custom_bg_color.clone();
+        cfg.custom_bg_semi_transparent = b0.custom_bg_semi_transparent;
+        cfg.custom_bg_opacity = b0.custom_bg_opacity;
         cfg.transparent_border = b0.transparent_border;
         cfg.bar_filter = b0.filter;
         cfg.icon_size = b0.icon_size;
@@ -493,13 +496,58 @@ fn build_ui(app: &adw::Application) {
         theme_group.add(&row);
     }
 
+    let align_row = adw::ActionRow::builder()
+        .title("Bar Alignment")
+        .subtitle("Anchor position along the selected screen edge")
+        .build();
+    let align_dropdown = gtk4::DropDown::from_strings(&["Center", "Left", "Right"]);
+    align_dropdown.set_valign(gtk4::Align::Center);
+    align_row.add_suffix(&align_dropdown);
+    theme_group.add(&align_row);
+
+    let set_align_labels = |dd: &gtk4::DropDown, pos: DockPosition, align: BarAlignment| {
+        let labels = if pos.is_vertical() {
+            ["Center", "Top", "Bottom"]
+        } else {
+            ["Center", "Left", "Right"]
+        };
+        let model = gtk4::StringList::new(&labels);
+        dd.set_model(Some(&model));
+        let idx = match align {
+            BarAlignment::Center => 0,
+            BarAlignment::Start => 1,
+            BarAlignment::End => 2,
+        };
+        dd.set_selected(idx);
+    };
+
+    {
+        let cfg_c = cfg.clone();
+        let sel_c = selected_bar.clone();
+        let upd_c = updating.clone();
+        let toast_c = toast_overlay.clone();
+        align_dropdown.connect_selected_notify(move |dd| {
+            if upd_c.get() {
+                return;
+            }
+            let align = match dd.selected() {
+                1 => BarAlignment::Start,
+                2 => BarAlignment::End,
+                _ => BarAlignment::Center,
+            };
+            mutate_selected_bar(&cfg_c, &sel_c, &toast_c, "Saved alignment", |b| {
+                b.alignment = align;
+            });
+        });
+    }
+
     let solid_bg_group = adw::PreferencesGroup::builder()
-        .title("Solid Background")
-        .description("Choose a custom solid background color for the selected dock bar.")
+        .title("Custom Background")
+        .description("Choose a custom solid or semi-transparent colored layer for the selected dock bar.")
         .build();
     let custom_bg_switch = adw::SwitchRow::builder()
-        .title("Custom Solid Background")
-        .subtitle("Override theme background with your chosen solid color")
+        .title("Custom Background Color")
+        .subtitle("Apply your chosen color to the dock background")
         .build();
     {
         let cfg_c = cfg.clone();
@@ -518,7 +566,7 @@ fn build_ui(app: &adw::Application) {
     }
     let bg_color_row = adw::ActionRow::builder()
         .title("Background Color")
-        .subtitle("Solid dock background color when enabled")
+        .subtitle("Dock background color when enabled")
         .build();
     #[allow(deprecated)]
     let bg_color_btn = gtk4::ColorButton::new();
@@ -549,8 +597,62 @@ fn build_ui(app: &adw::Application) {
             });
         });
     }
+
+    let bg_opacity_row = adw::ActionRow::builder()
+        .title("Color Thickness")
+        .subtitle("Adjust opacity / thickness of the semi-transparent color layer")
+        .build();
+    let bg_opacity_scale = gtk4::Scale::with_range(Orientation::Horizontal, 0.05, 0.95, 0.05);
+    bg_opacity_scale.set_size_request(180, -1);
+    bg_opacity_scale.set_draw_value(true);
+    bg_opacity_scale.set_value_pos(gtk4::PositionType::Left);
+    bg_opacity_scale.set_valign(gtk4::Align::Center);
+    bg_opacity_row.add_suffix(&bg_opacity_scale);
+    {
+        let cfg_c = cfg.clone();
+        let sel_c = selected_bar.clone();
+        let upd_c = updating.clone();
+        let toast_c = toast_overlay.clone();
+        bg_opacity_scale.connect_value_changed(move |s| {
+            if upd_c.get() {
+                return;
+            }
+            let val = s.value() as f32;
+            mutate_selected_bar(&cfg_c, &sel_c, &toast_c, "Saved color thickness", |b| {
+                b.custom_bg_opacity = val;
+            });
+        });
+    }
+
+    let semi_transparent_switch = adw::SwitchRow::builder()
+        .title("Semi-Transparent Layer")
+        .subtitle("Blend selected color transparently so the dock background shows through")
+        .build();
+    {
+        let cfg_c = cfg.clone();
+        let sel_c = selected_bar.clone();
+        let upd_c = updating.clone();
+        let toast_c = toast_overlay.clone();
+        let opacity_row_c = bg_opacity_row.clone();
+        semi_transparent_switch.connect_active_notify(move |sw| {
+            let enabled = sw.is_active();
+            opacity_row_c.set_visible(enabled);
+            if upd_c.get() {
+                return;
+            }
+            mutate_selected_bar(&cfg_c, &sel_c, &toast_c, "Saved semi-transparent layer", |b| {
+                b.custom_bg_semi_transparent = enabled;
+                if enabled {
+                    b.custom_bg_enabled = true;
+                }
+            });
+        });
+    }
+
     solid_bg_group.add(&custom_bg_switch);
     solid_bg_group.add(&bg_color_row);
+    solid_bg_group.add(&semi_transparent_switch);
+    solid_bg_group.add(&bg_opacity_row);
 
     let border_group = adw::PreferencesGroup::builder()
         .title("Transparent Options")
@@ -666,10 +768,19 @@ fn build_ui(app: &adw::Application) {
         let sel_c = selected_bar.clone();
         let upd_c = updating.clone();
         let toast_c = toast_overlay.clone();
+        let align_dd_c = align_dropdown.clone();
         radio.connect_toggled(move |btn| {
             if upd_c.get() || !btn.is_active() {
                 return;
             }
+            let cur_align = {
+                let c = cfg_c.borrow();
+                let idx = sel_c.get().min(c.bars.len().saturating_sub(1));
+                c.bars.get(idx).map(|b| b.alignment).unwrap_or_default()
+            };
+            upd_c.set(true);
+            set_align_labels(&align_dd_c, pos, cur_align);
+            upd_c.set(false);
             mutate_selected_bar(&cfg_c, &sel_c, &toast_c, "Saved position", |b| {
                 b.position = pos;
             });
@@ -1272,6 +1383,7 @@ fn build_ui(app: &adw::Application) {
         let sel_c = selected_bar.clone();
         let upd_c = updating.clone();
         let theme_radios_c = theme_radios.clone();
+        let align_dd_c = align_dropdown.clone();
         let lg_group_c = liquid_glass_group.clone();
         let lg_ref_c = lg_refraction_scale.clone();
         let lg_disp_c = lg_dispersion_scale.clone();
@@ -1282,6 +1394,9 @@ fn build_ui(app: &adw::Application) {
         let lg_glass_icons_c = lg_glass_icons_switch.clone();
         let custom_bg_switch_c = custom_bg_switch.clone();
         let bg_color_btn_c = bg_color_btn.clone();
+        let semi_transparent_switch_c = semi_transparent_switch.clone();
+        let bg_opacity_row_c = bg_opacity_row.clone();
+        let bg_opacity_scale_c = bg_opacity_scale.clone();
         let border_row_c = border_row.clone();
         let filter_radios_c = filter_radios.clone();
         let pos_radios_c = pos_radios.clone();
@@ -1308,6 +1423,7 @@ fn build_ui(app: &adw::Application) {
                     r.set_active(true);
                 }
             }
+            set_align_labels(&align_dd_c, bar.position, bar.alignment);
             lg_group_c.set_visible(bar.theme == ThemePreset::LiquidGlass);
             lg_ref_c.set_value(bar.liquid_glass.refraction as f64);
             lg_disp_c.set_value(bar.liquid_glass.dispersion as f64);
@@ -1318,6 +1434,9 @@ fn build_ui(app: &adw::Application) {
             lg_glass_icons_c.set_active(bar.liquid_glass.glass_icons);
             border_row_c.set_active(bar.transparent_border);
             custom_bg_switch_c.set_active(bar.custom_bg_enabled);
+            semi_transparent_switch_c.set_active(bar.custom_bg_semi_transparent);
+            bg_opacity_row_c.set_visible(bar.custom_bg_semi_transparent);
+            bg_opacity_scale_c.set_value(bar.custom_bg_opacity as f64);
             let bg_rgba = parse_hex_color(&bar.custom_bg_color).unwrap_or([0.09, 0.09, 0.11, 1.0]);
             #[allow(deprecated)]
             bg_color_btn_c.set_rgba(&gdk::RGBA::new(bg_rgba[0], bg_rgba[1], bg_rgba[2], 1.0));
