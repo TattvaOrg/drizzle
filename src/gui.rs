@@ -24,7 +24,6 @@ const SVG_PENCIL: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 
 const SVG_TRASH: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg>"##;
 const SVG_REMOVE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>"##;
 const SVG_ADD: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>"##;
-const SVG_APP_ICON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="tile" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#f8fbff"/><stop offset="55%" stop-color="#e5f0ff"/><stop offset="100%" stop-color="#cddff8"/></linearGradient><linearGradient id="sky" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#7dd3fc"/><stop offset="50%" stop-color="#38bdf8"/><stop offset="100%" stop-color="#0284c7"/></linearGradient><linearGradient id="mid" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#2563eb"/><stop offset="100%" stop-color="#1d4ed8"/></linearGradient><linearGradient id="navy" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#1e3a8a"/><stop offset="100%" stop-color="#0f172a"/></linearGradient><clipPath id="dclip"><path d="M 19 14 L 31 14 C 44 14 50 22 50 32 C 50 42 44 50 31 50 L 19 50 Q 15 50 15 46 L 15 18 Q 15 14 19 14 Z"/></clipPath></defs><rect x="3" y="3" width="58" height="58" rx="15" fill="url(#tile)" stroke="#ffffff" stroke-opacity="0.9" stroke-width="1.5"/><rect x="4.5" y="4.5" width="55" height="55" rx="13.5" fill="none" stroke="#93c5fd" stroke-opacity="0.32" stroke-width="1"/><g clip-path="url(#dclip)"><rect x="14" y="13" width="38" height="38" fill="url(#sky)"/><path d="M 14 31 C 21 24, 29 28, 36 35 C 41 40, 47 41, 52 36 L 52 52 L 14 52 Z" fill="url(#mid)"/><path d="M 14 39 C 20 32, 26 37, 33 44 C 39 49, 46 50, 52 43 L 52 52 L 14 52 Z" fill="url(#navy)"/></g></svg>"##;
 
 fn theme_preview_svg(preset: ThemePreset) -> &'static str {
     match preset {
@@ -115,13 +114,16 @@ fn register_custom_icons() {
     let _ = std::fs::write(actions.join("drizzle-motion-symbolic.svg"), SVG_MOTION);
     let _ = std::fs::write(actions.join("drizzle-system-symbolic.svg"), SVG_SYSTEM);
     let _ = std::fs::write(actions.join("drizzle-applets-symbolic.svg"), SVG_APPLETS);
-    let _ = std::fs::write(apps.join("drizzle.svg"), SVG_APP_ICON);
+    let _ = std::fs::write(apps.join("drizzle.svg"), crate::icons::DRIZZLE_APP_ICON_SVG);
 
     // Also update standard XDG hicolor icon so the dock & launcher immediately pick up the logo
     if let Some(data_home) = dirs::data_dir() {
         let user_apps = data_home.join("icons/hicolor/scalable/apps");
         if std::fs::create_dir_all(&user_apps).is_ok() {
-            let _ = std::fs::write(user_apps.join("drizzle.svg"), SVG_APP_ICON);
+            let _ = std::fs::write(
+                user_apps.join("drizzle.svg"),
+                crate::icons::DRIZZLE_APP_ICON_SVG,
+            );
         }
     }
 
@@ -1416,7 +1418,7 @@ fn build_ui(app: &adw::Application) {
 
     let brand_box = gtk4::Box::new(Orientation::Horizontal, 10);
     brand_box.add_css_class("drizzle-brand");
-    let brand_icon = svg_image(SVG_APP_ICON, 34, 34, None);
+    let brand_icon = svg_image(crate::icons::DRIZZLE_APP_ICON_SVG, 34, 34, None);
     brand_icon.set_pixel_size(34);
     let brand_text = gtk4::Box::new(Orientation::Vertical, 1);
     brand_text.set_valign(gtk4::Align::Center);

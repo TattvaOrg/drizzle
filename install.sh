@@ -181,6 +181,7 @@ Name=Drizzle Settings
 Comment=Configure the Drizzle Wayland Dock
 Exec=${BIN_DIR}/drizzle gui
 Icon=drizzle
+StartupWMClass=org.tattva.drizzle.Settings
 Terminal=false
 Categories=Settings;DesktopSettings;
 EOF

@@ -75,6 +75,15 @@ impl DesktopIndex {
                 return Some(entry);
             }
         }
+        if key == "org.tattva.drizzle.settings" {
+            if let Some(entry) = self
+                .entries
+                .get("drizzle-settings")
+                .or_else(|| self.entries.get("drizzle"))
+            {
+                return Some(entry);
+            }
+        }
         // Fallback: match last segment of reverse-DNS app_id (e.g. org.gnome.Nautilus -> nautilus)
         if let Some(short) = key.rsplit('.').next() {
             if let Some(entry) = self.entries.get(short) {

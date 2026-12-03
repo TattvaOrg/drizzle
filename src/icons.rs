@@ -12,6 +12,8 @@ pub struct IconImage {
     pub rgba: Vec<u8>,
 }
 
+pub const DRIZZLE_APP_ICON_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="tile" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#f8fbff"/><stop offset="55%" stop-color="#e5f0ff"/><stop offset="100%" stop-color="#cddff8"/></linearGradient><linearGradient id="sky" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#7dd3fc"/><stop offset="50%" stop-color="#38bdf8"/><stop offset="100%" stop-color="#0284c7"/></linearGradient><linearGradient id="mid" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#2563eb"/><stop offset="100%" stop-color="#1d4ed8"/></linearGradient><linearGradient id="navy" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#1e3a8a"/><stop offset="100%" stop-color="#0f172a"/></linearGradient><clipPath id="dclip"><path d="M 19 14 L 31 14 C 44 14 50 22 50 32 C 50 42 44 50 31 50 L 19 50 Q 15 50 15 46 L 15 18 Q 15 14 19 14 Z"/></clipPath></defs><rect x="3" y="3" width="58" height="58" rx="15" fill="url(#tile)" stroke="#ffffff" stroke-opacity="0.9" stroke-width="1.5"/><rect x="4.5" y="4.5" width="55" height="55" rx="13.5" fill="none" stroke="#93c5fd" stroke-opacity="0.32" stroke-width="1"/><g clip-path="url(#dclip)"><rect x="14" y="13" width="38" height="38" fill="url(#sky)"/><path d="M 14 31 C 21 24, 29 28, 36 35 C 41 40, 47 41, 52 36 L 52 52 L 14 52 Z" fill="url(#mid)"/><path d="M 14 39 C 20 32, 26 37, 33 44 C 39 49, 46 50, 52 43 L 52 52 L 14 52 Z" fill="url(#navy)"/></g></svg>"##;
+
 pub struct IconLoader {
     search_roots: Vec<PathBuf>,
     themes: Vec<String>,
@@ -56,6 +58,16 @@ impl IconLoader {
     }
 
     pub fn load_icon(&mut self, icon_name: Option<&str>, app_id: &str) -> IconImage {
+        if app_id.eq_ignore_ascii_case("org.tattva.drizzle.Settings")
+            || app_id.eq_ignore_ascii_case("drizzle-settings")
+            || app_id.eq_ignore_ascii_case("drizzle")
+            || icon_name.is_some_and(|n| n.eq_ignore_ascii_case("drizzle"))
+        {
+            if let Some(img) = decode_svg_bytes(DRIZZLE_APP_ICON_SVG.as_bytes()) {
+                return img;
+            }
+        }
+
         let candidates: Vec<&str> = match icon_name {
             Some(name) if !name.is_empty() => vec![name, app_id],
             _ => vec![app_id],
@@ -167,8 +179,12 @@ fn decode_icon_file(path: &Path) -> Option<IconImage> {
 
 fn decode_svg(path: &Path) -> Option<IconImage> {
     let data = fs::read(path).ok()?;
+    decode_svg_bytes(&data)
+}
+
+fn decode_svg_bytes(data: &[u8]) -> Option<IconImage> {
     let opt = resvg::usvg::Options::default();
-    let tree = resvg::usvg::Tree::from_data(&data, &opt).ok()?;
+    let tree = resvg::usvg::Tree::from_data(data, &opt).ok()?;
     let size = tree.size();
     let mut pixmap = Pixmap::new(ICON_RASTER_SIZE, ICON_RASTER_SIZE)?;
     let sx = ICON_RASTER_SIZE as f32 / size.width().max(1.0);
