@@ -1,7 +1,7 @@
 use crate::animation::{damp, gaussian_magnify, launch_bounce_offset, Spring};
 use crate::config::{
-    parse_hex_color, BarFilter, Config, DockPosition, ThemePreset, VisibilityMode,
-    WindowGroupingMode,
+    parse_hex_color, BarFilter, Config, DockPosition, LiquidGlassParams, ThemePreset,
+    VisibilityMode, WindowGroupingMode,
 };
 use crate::desktop::DesktopIndex;
 use crate::icons::{IconImage, IconLoader};
@@ -1094,7 +1094,7 @@ impl DockState {
                 self.pill_rect[3]
             };
             let radius = (cross * 0.48).min(36.0);
-            renderer.draw_glass_pill(vp, pill, radius, pad, &colors);
+            renderer.draw_glass_pill(vp, pill, radius, pad, &colors, &self.config.liquid_glass);
         }
 
         let icon_size = self.config.icon_size;
@@ -1229,12 +1229,14 @@ impl DockState {
                 tt_colors.border_bottom = tt_colors.border_top;
                 tt_colors.shadow_alpha *= self.tooltip_alpha * 0.7;
 
+                let default_glass = LiquidGlassParams::default();
                 renderer.draw_glass_pill(
                     vp,
                     [box_x - 8.0, box_y - 8.0, box_w + 16.0, box_h + 16.0],
                     box_h * 0.5,
                     8.0,
                     &tt_colors,
+                    &default_glass,
                 );
                 let mut text_col = colors.tooltip_text;
                 text_col[3] *= self.tooltip_alpha;
@@ -1255,12 +1257,14 @@ impl DockState {
             let mut sw_colors = colors;
             sw_colors.bg = colors.menu_bg;
             sw_colors.bg_top = colors.menu_bg;
+            let default_glass = LiquidGlassParams::default();
             renderer.draw_glass_pill(
                 vp,
                 [sw.x - 10.0, sw.y - 10.0, sw.width + 20.0, sw.height + 20.0],
                 12.0,
                 10.0,
                 &sw_colors,
+                &default_glass,
             );
             for (i, entry) in sw.entries.iter().enumerate() {
                 let row_y = sw.y + 6.0 + i as f32 * 30.0;
@@ -1317,12 +1321,14 @@ impl DockState {
             let mut menu_colors = colors;
             menu_colors.bg = colors.menu_bg;
             menu_colors.bg_top = colors.menu_bg;
+            let default_glass = LiquidGlassParams::default();
             renderer.draw_glass_pill(
                 vp,
                 [menu.x - 10.0, menu.y - 10.0, menu.width + 20.0, menu.height + 20.0],
                 12.0,
                 10.0,
                 &menu_colors,
+                &default_glass,
             );
             for (i, (label, _)) in menu.items.iter().enumerate() {
                 let row_y = menu.y + 6.0 + i as f32 * 28.0;
