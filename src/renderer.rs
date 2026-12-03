@@ -48,6 +48,7 @@ uniform float u_dispersion;
 uniform float u_frost;
 uniform float u_tint;
 uniform float u_rim;
+uniform float u_is_vertical;
 
 float sd_round_box(vec2 p, vec2 b, float r) {
     vec2 q = abs(p) - b + vec2(r);
@@ -63,16 +64,16 @@ vec2 sd_round_box_grad(vec2 p, vec2 b, float r) {
     return len > 0.0001 ? g / len : vec2(0.0, 1.0);
 }
 
-vec3 sample_backdrop_blur(vec2 uv, float spread) {
+vec3 sample_backdrop_blur(vec2 uv, vec2 spread) {
     vec3 acc = texture2D(u_backdrop, uv).rgb * 0.24;
-    acc += texture2D(u_backdrop, clamp(uv + vec2( spread,  0.0), 0.002, 0.998)).rgb * 0.12;
-    acc += texture2D(u_backdrop, clamp(uv + vec2(-spread,  0.0), 0.002, 0.998)).rgb * 0.12;
-    acc += texture2D(u_backdrop, clamp(uv + vec2( 0.0,  spread), 0.002, 0.998)).rgb * 0.12;
-    acc += texture2D(u_backdrop, clamp(uv + vec2( 0.0, -spread), 0.002, 0.998)).rgb * 0.12;
-    acc += texture2D(u_backdrop, clamp(uv + vec2( spread,  spread) * 0.75, 0.002, 0.998)).rgb * 0.07;
-    acc += texture2D(u_backdrop, clamp(uv + vec2(-spread,  spread) * 0.75, 0.002, 0.998)).rgb * 0.07;
-    acc += texture2D(u_backdrop, clamp(uv + vec2( spread, -spread) * 0.75, 0.002, 0.998)).rgb * 0.07;
-    acc += texture2D(u_backdrop, clamp(uv + vec2(-spread, -spread) * 0.75, 0.002, 0.998)).rgb * 0.07;
+    acc += texture2D(u_backdrop, clamp(uv + vec2( spread.x,  0.0), 0.002, 0.998)).rgb * 0.12;
+    acc += texture2D(u_backdrop, clamp(uv + vec2(-spread.x,  0.0), 0.002, 0.998)).rgb * 0.12;
+    acc += texture2D(u_backdrop, clamp(uv + vec2( 0.0,  spread.y), 0.002, 0.998)).rgb * 0.12;
+    acc += texture2D(u_backdrop, clamp(uv + vec2( 0.0, -spread.y), 0.002, 0.998)).rgb * 0.12;
+    acc += texture2D(u_backdrop, clamp(uv + vec2( spread.x,  spread.y) * 0.75, 0.002, 0.998)).rgb * 0.07;
+    acc += texture2D(u_backdrop, clamp(uv + vec2(-spread.x,  spread.y) * 0.75, 0.002, 0.998)).rgb * 0.07;
+    acc += texture2D(u_backdrop, clamp(uv + vec2( spread.x, -spread.y) * 0.75, 0.002, 0.998)).rgb * 0.07;
+    acc += texture2D(u_backdrop, clamp(uv + vec2(-spread.x, -spread.y) * 0.75, 0.002, 0.998)).rgb * 0.07;
     return acc;
 }
 
@@ -96,10 +97,27 @@ void main() {
     vec4 base = mix(u_bg_top, u_bg, ny);
 
     if (u_is_glass > 0.5 && u_has_backdrop > 0.5) {
-        vec2 bg_uv = vec2(
-            clamp((u_rect.x + v_local.x) / max(u_viewport.x, 1.0), 0.002, 0.998),
-            clamp(ny, 0.02, 0.98)
-        );
+        vec2 bg_uv;
+        vec2 uv_per_px;
+        if (u_is_vertical > 0.5) {
+            bg_uv = vec2(
+                clamp(nx, 0.02, 0.98),
+                clamp((u_rect.y + v_local.y) / max(u_viewport.y, 1.0), 0.002, 0.998)
+            );
+            uv_per_px = vec2(
+                1.0 / max(inner_size.x, 1.0),
+                1.0 / max(u_viewport.y, 1.0)
+            );
+        } else {
+            bg_uv = vec2(
+                clamp((u_rect.x + v_local.x) / max(u_viewport.x, 1.0), 0.002, 0.998),
+                clamp(ny, 0.02, 0.98)
+            );
+            uv_per_px = vec2(
+                1.0 / max(u_viewport.x, 1.0),
+                1.0 / max(inner_size.y, 1.0)
+            );
+        }
         vec2 normal = sd_round_box_grad(p, inner_size * 0.5, u_radius);
         // Meniscus lens curve: subtle optical diffusion in center, strong refraction near curved perimeter
         float meniscus = smoothstep(-24.0, 0.0, d);
@@ -107,16 +125,17 @@ void main() {
 
         if (u_is_glass > 1.5) {
             // Clean smooth blur with zero lens distortion or edge lights
-            vec3 blurred = sample_backdrop_blur(bg_uv, 0.022);
+            vec3 blurred = sample_backdrop_blur(bg_uv, vec2(10.0) * uv_per_px);
             base.rgb = mix(blurred, base.rgb, base.a);
             base.a = 0.94;
         } else {
-            // macOS-style Liquid Glass: tunable optical lens refraction + chromatic dispersion + center frost
-            float bend = lens_curve * (u_refraction * 0.14);
+            // macOS-style Liquid Glass: isotropic pixel-space lens refraction + chromatic dispersion + center frost
+            float bend_px = lens_curve * (u_refraction * 14.0);
             float disp = u_dispersion * 0.22;
-            vec2 uv_r = clamp(bg_uv - normal * bend * (1.0 + disp), 0.002, 0.998);
-            vec2 uv_g = clamp(bg_uv - normal * bend, 0.002, 0.998);
-            vec2 uv_b = clamp(bg_uv - normal * bend * (1.0 - disp), 0.002, 0.998);
+            vec2 offset_g = normal * bend_px * uv_per_px;
+            vec2 uv_r = clamp(bg_uv - offset_g * (1.0 + disp), 0.002, 0.998);
+            vec2 uv_g = clamp(bg_uv - offset_g, 0.002, 0.998);
+            vec2 uv_b = clamp(bg_uv - offset_g * (1.0 - disp), 0.002, 0.998);
 
             vec3 refracted;
             refracted.r = texture2D(u_backdrop, uv_r).r;
@@ -125,7 +144,8 @@ void main() {
 
             vec3 glass_rgb = refracted;
             if (u_frost > 0.01) {
-                vec3 center_soft = sample_backdrop_blur(uv_g, 0.004 + u_frost * 0.018);
+                vec2 spread_uv = vec2(2.0 + u_frost * 10.0) * uv_per_px;
+                vec3 center_soft = sample_backdrop_blur(uv_g, spread_uv);
                 glass_rgb = mix(refracted, center_soft, clamp(u_frost * 0.85, 0.0, 0.85) * (1.0 - lens_curve * 0.65));
             }
 
@@ -299,6 +319,17 @@ impl Renderer {
         self.has_backdrop = true;
     }
 
+    pub fn has_backdrop(&self) -> bool {
+        self.has_backdrop
+    }
+
+    pub unsafe fn clear_backdrop(&mut self) {
+        if let Some(tex) = self.backdrop_tex.take() {
+            self.gl.delete_texture(tex);
+        }
+        self.has_backdrop = false;
+    }
+
     pub unsafe fn begin_frame(&self, width: i32, height: i32) {
         self.gl.viewport(0, 0, width, height);
         self.gl.clear_color(0.0, 0.0, 0.0, 0.0);
@@ -313,6 +344,7 @@ impl Renderer {
         pad: f32,
         colors: &ThemeColors,
         glass: &LiquidGlassParams,
+        is_vertical: bool,
     ) {
         self.gl.use_program(Some(self.glass_prog));
         self.bind_quad(self.glass_prog);
@@ -333,6 +365,11 @@ impl Renderer {
         self.uniform_1f(self.glass_prog, "u_frost", glass.frost);
         self.uniform_1f(self.glass_prog, "u_tint", glass.tint);
         self.uniform_1f(self.glass_prog, "u_rim", glass.rim);
+        self.uniform_1f(
+            self.glass_prog,
+            "u_is_vertical",
+            if is_vertical { 1.0 } else { 0.0 },
+        );
         self.uniform_1f(
             self.glass_prog,
             "u_has_backdrop",

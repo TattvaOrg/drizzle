@@ -1094,7 +1094,15 @@ impl DockState {
                 self.pill_rect[3]
             };
             let radius = (cross * 0.48).min(36.0);
-            renderer.draw_glass_pill(vp, pill, radius, pad, &colors, &self.config.liquid_glass);
+            renderer.draw_glass_pill(
+                vp,
+                pill,
+                radius,
+                pad,
+                &colors,
+                &self.config.liquid_glass,
+                vertical,
+            );
         }
 
         let icon_size = self.config.icon_size;
@@ -1237,6 +1245,7 @@ impl DockState {
                     8.0,
                     &tt_colors,
                     &default_glass,
+                    false,
                 );
                 let mut text_col = colors.tooltip_text;
                 text_col[3] *= self.tooltip_alpha;
@@ -1265,6 +1274,7 @@ impl DockState {
                 10.0,
                 &sw_colors,
                 &default_glass,
+                false,
             );
             for (i, entry) in sw.entries.iter().enumerate() {
                 let row_y = sw.y + 6.0 + i as f32 * 30.0;
@@ -1329,6 +1339,7 @@ impl DockState {
                 10.0,
                 &menu_colors,
                 &default_glass,
+                false,
             );
             for (i, (label, _)) in menu.items.iter().enumerate() {
                 let row_y = menu.y + 6.0 + i as f32 * 28.0;

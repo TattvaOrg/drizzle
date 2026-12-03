@@ -660,7 +660,25 @@ impl App {
                 bar.dock.config.theme,
                 ThemePreset::LiquidGlass | ThemePreset::Blur
             );
-            if !needs_backdrop || bar.last_capture.elapsed() < Duration::from_millis(250) {
+            if !needs_backdrop {
+                if bar.backdrop.is_some()
+                    || bar.renderer.as_ref().is_some_and(|r| r.has_backdrop())
+                {
+                    bar.backdrop = None;
+                    bar.pending_cap_buf = None;
+                    if let Some(egl) = &bar.egl {
+                        egl.make_current();
+                    }
+                    if let Some(renderer) = &mut bar.renderer {
+                        unsafe {
+                            renderer.clear_backdrop();
+                        }
+                    }
+                    bar.need_redraw = true;
+                }
+                continue;
+            }
+            if bar.last_capture.elapsed() < Duration::from_millis(250) {
                 continue;
             }
 
