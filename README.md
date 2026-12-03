@@ -15,15 +15,15 @@
 ## Features
 
 - **Ultra-Low Memory Footprint**: Built directly on `smithay-client-toolkit`, `wayland-egl`, and OpenGL ES 2.0 (`glow`). Backdrop capture buffers and GPU textures are allocated lazily only for `Liquid Glass` / `Blur` and automatically freed when switching away or after 3 seconds of being auto-hidden.
-- **Four Built-In Themes + Custom Color Layer**:
-
+- **Four Built-In Themes + Custom Color Layer** : **Liquid (Compositor)** **Liquid Glass** **Blur** **Transparent**
+<!--
 | Theme | CLI / Config Name | Description |
 | --- | --- | --- |
 | **Liquid (Compositor)** | `liquid` | Default transparent capsule for `lniri` `layer-rule` liquid-glass shaders |
 | **Liquid Glass** | `liquid-glass` | macOS-style adaptive refractive glass with meniscus dispersion, cursor glint, and live GPU tuning |
 | **Blur** | `blur` | Clean smooth blurred backdrop without edge highlights |
 | **Transparent** | `transparent` | Clear background with optional 1px glass border (`-y border` / `-n border`) |
-
+-->
 - **Liquid Glass Tuning & Monochrome Glass Icons** *(0 extra RAM — runs on GPU)*:
   - Tune **Lens Refraction**, **Chromatic Dispersion**, **Frost Diffusion**, **Glass Tint**, **Specular Rim & Bevel** (with interactive cursor glint), and **Corner Roundness** live in **Drizzle Settings**.
   - Toggle **Monochrome Glass Icons** to transform your existing app icons into translucent silver-glass squircles on the GPU without creating extra PNGs.
