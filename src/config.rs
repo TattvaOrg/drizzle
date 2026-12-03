@@ -188,17 +188,48 @@ pub struct LiquidGlassParams {
     pub tint: f32,
     /// Specular rim & 3D bevel highlight intensity (0.0 ..= 1.0)
     pub rim: f32,
+    /// Corner roundness (0.0 = rounded rectangle, 1.0 = full capsule pill)
+    pub roundness: f32,
 }
 
-impl Default for LiquidGlassParams {
-    fn default() -> Self {
+impl LiquidGlassParams {
+    pub fn macos_clear() -> Self {
         Self {
             refraction: 0.65,
             dispersion: 0.45,
             frost: 0.25,
             tint: 0.28,
             rim: 0.85,
+            roundness: 0.95,
         }
+    }
+
+    pub fn crystal_prism() -> Self {
+        Self {
+            refraction: 0.95,
+            dispersion: 0.85,
+            frost: 0.05,
+            tint: 0.15,
+            rim: 0.95,
+            roundness: 0.95,
+        }
+    }
+
+    pub fn frosted_satin() -> Self {
+        Self {
+            refraction: 0.35,
+            dispersion: 0.20,
+            frost: 0.60,
+            tint: 0.38,
+            rim: 0.70,
+            roundness: 0.95,
+        }
+    }
+}
+
+impl Default for LiquidGlassParams {
+    fn default() -> Self {
+        Self::macos_clear()
     }
 }
 

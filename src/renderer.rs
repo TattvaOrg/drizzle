@@ -49,6 +49,8 @@ uniform float u_frost;
 uniform float u_tint;
 uniform float u_rim;
 uniform float u_is_vertical;
+uniform vec2 u_pointer;
+uniform float u_pointer_active;
 
 float sd_round_box(vec2 p, vec2 b, float r) {
     vec2 q = abs(p) - b + vec2(r);
@@ -182,6 +184,14 @@ void main() {
         if (u_inner_glow.a > 0.005) {
             float inner_caustic = smoothstep(-10.0, -0.5, d) * (1.0 - smoothstep(-0.5, 0.5, d));
             base.rgb = mix(base.rgb, u_inner_glow.rgb, inner_caustic * u_inner_glow.a * u_rim);
+        }
+
+        // Interactive cursor specular glint (tracks pointer across glass surface with 0 extra RAM)
+        if (u_pointer_active > 0.5) {
+            vec2 px_pos = u_rect.xy + v_local;
+            float ptr_dist = length(px_pos - u_pointer);
+            float glint = exp(-(ptr_dist * ptr_dist) / 4800.0);
+            base.rgb += vec3(glint * (0.08 + bevel * 0.14) * u_rim);
         }
     }
 
@@ -345,6 +355,7 @@ impl Renderer {
         colors: &ThemeColors,
         glass: &LiquidGlassParams,
         is_vertical: bool,
+        pointer: Option<(f32, f32)>,
     ) {
         self.gl.use_program(Some(self.glass_prog));
         self.bind_quad(self.glass_prog);
@@ -370,6 +381,13 @@ impl Renderer {
             "u_is_vertical",
             if is_vertical { 1.0 } else { 0.0 },
         );
+        if let Some((px, py)) = pointer {
+            self.uniform_2f(self.glass_prog, "u_pointer", px, py);
+            self.uniform_1f(self.glass_prog, "u_pointer_active", 1.0);
+        } else {
+            self.uniform_2f(self.glass_prog, "u_pointer", -1000.0, -1000.0);
+            self.uniform_1f(self.glass_prog, "u_pointer_active", 0.0);
+        }
         self.uniform_1f(
             self.glass_prog,
             "u_has_backdrop",

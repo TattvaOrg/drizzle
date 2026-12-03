@@ -1,4 +1,6 @@
-use crate::config::{Config, DockPosition, ThemePreset, VisibilityMode, WindowGroupingMode};
+use crate::config::{
+    Config, DockPosition, LiquidGlassParams, ThemePreset, VisibilityMode, WindowGroupingMode,
+};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
@@ -20,6 +22,7 @@ pub enum IpcCommand {
     SetMagnification { enabled: bool, scale: Option<f32> },
     SetBounce { enabled: bool },
     SetAnimationSpeed { speed: f32 },
+    SetLiquidGlass { bar_index: usize, params: LiquidGlassParams },
     Pin { app_id: String },
     Unpin { app_id: String },
     Reload,
