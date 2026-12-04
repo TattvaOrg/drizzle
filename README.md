@@ -13,7 +13,7 @@
 
 ---
 
-### A lightweight, low-RAM, Liquid Glass dock for Wayland, built in Rust with native `niri` IPC and OpenGL ES shaders.
+- ###  A lightweight, low-RAM, Liquid Glass dock for Wayland, built in Rust with native `niri` IPC and OpenGL ES shaders.
 
 ## Themes & Low RAM Showcase
 
