@@ -1,8 +1,6 @@
 <div align=center>
 
-<img src="assets/drizzle.svg" width="76" alt="drizzle logo" />
-
-# drizzle
+<img src="assets/drizzle.svg" width="76" alt="drizzle logo" /> <br>
 
 [![CI](https://img.shields.io/github/actions/workflow/status/TattvaOrg/drizzle/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/TattvaOrg/drizzle/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/TattvaOrg/drizzle?style=flat-square&color=38bdf8)](https://github.com/TattvaOrg/drizzle/releases)
@@ -14,7 +12,7 @@
 <br>
 </div>
 
-> A lightweight, low-RAM, Liquid Glass dock for Wayland, built in Rust with native `niri` IPC and OpenGL ES shaders.
+### A lightweight, low-RAM, Liquid Glass dock for Wayland, built in Rust with native `niri` IPC and OpenGL ES shaders.
 
 ## Themes & Low RAM Showcase
 
