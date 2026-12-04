@@ -1,6 +1,23 @@
 <div align=center>
 
-<img width="100" src="assets/drizzle.svg"> <br>
+<img src="assets/drizzle.svg" width="76" alt="drizzle logo" />
+
+# drizzle
+
+[![CI](https://img.shields.io/github/actions/workflow/status/TattvaOrg/drizzle/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/TattvaOrg/drizzle/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/TattvaOrg/drizzle?style=flat-square&color=38bdf8)](https://github.com/TattvaOrg/drizzle/releases)
+[![Rust](https://img.shields.io/badge/Rust-2021-f97316?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
+[![Wayland](https://img.shields.io/badge/Wayland-wlr--layer--shell-2563eb?style=flat-square)](https://wayland.freedesktop.org/)
+[![Low RAM](https://img.shields.io/badge/Low_RAM_Mode-~6.8_MB_PSS-16a34a?style=flat-square)](#features)
+[![License](https://img.shields.io/github/license/TattvaOrg/drizzle?style=flat-square)](LICENSE)
+
+<br>
+
+<img width="300" alt="drizzle-liquid" src="https://github.com/user-attachments/assets/28d848e3-66fc-4f63-a4d7-c8667e0c1006" /> <br>
+<img width="300" alt="drizzle" src="https://github.com/user-attachments/assets/c96aa450-bd92-4361-b2d0-0c90fb7722a5" /> 
+<img width="300" alt="drizzle-line" src="https://github.com/user-attachments/assets/3738197e-6067-476e-97b6-cc77b5938a50" /> <br>
+<img width="300" alt="drizzle-forested" src="https://github.com/user-attachments/assets/d6922039-6b2c-41a0-86ff-3d4471575887" />
+<img width="300" alt="drizzle-dark" src="https://github.com/user-attachments/assets/89aacb2d-4cc1-4376-9d74-ec277c9d991a" />
 
 </div>
 
