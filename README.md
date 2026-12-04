@@ -9,14 +9,13 @@
 [![Low RAM](https://img.shields.io/badge/Low_RAM_Mode-~6.8_MB_PSS-16a34a?style=flat-square)](#features)
 [![License](https://img.shields.io/github/license/TattvaOrg/drizzle?style=flat-square)](LICENSE)
 
-<br>
 </div>
+
+---
 
 ### A lightweight, low-RAM, Liquid Glass dock for Wayland, built in Rust with native `niri` IPC and OpenGL ES shaders.
 
 ## Themes & Low RAM Showcase
-
-
 
 | Theme | Dock Preview |
 | --- | --- |
