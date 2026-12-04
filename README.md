@@ -1,6 +1,6 @@
 <div align=center>
 
-# drizzle
+<img width="100" src="assets/drizzle.svg"> <br>
 
 <img src="assets/theme-blur.png">
 <img src="assets/theme-transparent.png">
