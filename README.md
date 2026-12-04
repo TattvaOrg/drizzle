@@ -2,11 +2,30 @@
 
 # drizzle
 
+<img src="assets/theme-blur.png">
+<img src="assets/theme-transparent.png">
+<img src="assets/theme-glass-icons-inverse.png">
+<img src="assets/theme-liquid-glass.png">
+<img src="assets/theme-total-dark.png">
+
+
+
+
+</div>
+
+  
+
+  <details>  <summary> more like this  </summary>
+
 <img width="300" alt="drizzle-liquid" src="https://github.com/user-attachments/assets/28d848e3-66fc-4f63-a4d7-c8667e0c1006" /> <br>
 <img width="300" alt="drizzle" src="https://github.com/user-attachments/assets/c96aa450-bd92-4361-b2d0-0c90fb7722a5" /> 
 <img width="300" alt="drizzle-line" src="https://github.com/user-attachments/assets/3738197e-6067-476e-97b6-cc77b5938a50" /> <br>
 <img width="300" alt="drizzle-forested" src="https://github.com/user-attachments/assets/d6922039-6b2c-41a0-86ff-3d4471575887" />
 <img width="300" alt="drizzle-dark" src="https://github.com/user-attachments/assets/89aacb2d-4cc1-4376-9d74-ec277c9d991a" />
+  
+  </details>
+
+
 
 </div>
 
