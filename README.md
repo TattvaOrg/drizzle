@@ -6,7 +6,8 @@
 <img width="300" alt="drizzle" src="https://github.com/user-attachments/assets/c96aa450-bd92-4361-b2d0-0c90fb7722a5" /> 
 <img width="300" alt="drizzle-line" src="https://github.com/user-attachments/assets/3738197e-6067-476e-97b6-cc77b5938a50" /> <br>
 <img width="300" alt="drizzle-forested" src="https://github.com/user-attachments/assets/d6922039-6b2c-41a0-86ff-3d4471575887" />
-<img width="300" alt="drizzle-dark" src="https://github.com/user-attachments/assets/89aacb2d-4cc1-4376-9d74-ec277c9d991a" />
+<img width="300" alt="drizzle-dark" src="https://github.com/user-attachments/assets/89aacb2d-4cc1-4376-9d74-ec277c9d991a" /> <br>
+<img width="600" alt="drizzle-low-ram" src="assets/dock-low-ram.png" />
 
 </div>
 
@@ -14,7 +15,11 @@
 
 ## Features
 
-- **Ultra-Low Memory Footprint**: Built directly on `smithay-client-toolkit`, `wayland-egl`, and OpenGL ES 2.0 (`glow`). Backdrop capture buffers and GPU textures are allocated lazily only for `Liquid Glass` / `Blur` and automatically freed when switching away or after 3 seconds of being auto-hidden.
+- **Ultra-Low Memory Footprint & Low RAM Mode**:
+  - **Split GUI Binary**: The GTK4/libadwaita Settings app lives in a separate `drizzle-gui` binary, so the background `drizzle` daemon never loads GTK, Adwaita, Cairo, or Pango when Settings is closed.
+  - **Ultra-Low RAM Mode** (`drizzle low-ram on` or **Settings → System → Low RAM Mode**): Automatically switches to a pure CPU `wl_shm` (`tiny-skia`) renderer with no EGL/OpenGL ES or screencopy, 64px icon rasterization, lazy font loading, and `malloc_trim(0)` — measured at **~6.8 MB PSS** (**~2.2 MB private dirty**, **~10.4 MB RSS**) with 10 apps on the dock.
+  - **Non-Destructive & Customizable**: Turning Low RAM Mode off immediately restores your previous theme, animations, and applets. When enabled, an expandable dropdown lets you selectively re-enable **Hover Magnification & Bounce Animations**, **Hover Tooltips & Window Preview Popovers**, **Bar Applets**, **High-Res Icons (128px)**, or **GPU / Liquid Glass & Blur**.
+  - **GPU Mode (`Liquid Glass` / `Blur`)**: Backdrop capture buffers and GPU textures are allocated lazily and automatically freed when switching away or after 3 seconds of being auto-hidden.
 - **Four Built-In Themes + Custom Color Layer** : **Liquid (Compositor)** **Liquid Glass** **Blur** **Transparent**
 <!--
 | Theme | CLI / Config Name | Description |
@@ -83,7 +88,7 @@ You can also pass flags non-interactively:
 ./install.sh --local     # Build from your current local checkout
 ```
 
-Both modes install `drizzle` to `~/.local/bin/drizzle` and enable `drizzle.service` under `systemd --user`.
+Both modes install `drizzle` and `drizzle-gui` to `~/.local/bin/` and enable `drizzle.service` under `systemd --user`.
 
 ### Runtime Requirements
 
@@ -161,7 +166,7 @@ The Settings app adapts automatically to your system Light and Dark theme and or
 | **Layout** | Manage multiple independent bars (`+ Add New Bar` / rename / delete), choose **Screen Position** (`Bottom`, `Top`, `Left`, `Right`) and **Bar Alignment** (`Center`, `Left`/`Right`, `Top`/`Bottom`), set visibility (`Always Show`, `Smart Hide`, `Auto Hide`), and configure multi-window grouping (`Badge Count` or `Separate Icons`). |
 | **Motion** | Adjust base icon size, hover magnification scale, launch bounce, and animation speed. |
 | **Applets** | Enable or disable **App Launcher**, **Clock**, and **System Monitor** widgets per bar. |
-| **System** | Start, stop, or restart the dock daemon, toggle autostart on login, and pin, unpin, or reorder (`Move Up` / `Move Down`) applications. |
+| **System** | Toggle **Low RAM Mode** (with expandable checkboxes for Animations, Tooltips, Applets, High-Res Icons, and GPU/Glass), start/stop/restart the dock daemon, toggle autostart on login, and pin, unpin, or reorder (`Move Up` / `Move Down`) applications. |
 
 ### Option 2: CLI Commands
 
@@ -185,6 +190,7 @@ The Settings app adapts automatically to your system Light and Dark theme and or
 | `drizzle size <px>` | Set base icon size (`28`–`96`) |
 | `drizzle magnify <scale\|off>` | Set magnification scale (e.g. `1.55`) or `off` |
 | `drizzle bounce <on\|off>` | Toggle launch bounce animation |
+| `drizzle low-ram <on\|off>` | Toggle Ultra-Low RAM Mode (CPU `wl_shm`, restores previous config on `off`) |
 | `drizzle speed <multiplier>` | Set animation speed (`0.25`–`3.0`) |
 | `drizzle pin <app_id>` | Pin an app to the dock |
 | `drizzle unpin <app_id>` | Unpin an app from the dock |
@@ -220,6 +226,14 @@ bottom_margin = 10.0
 icon_spacing = 10.0
 applets = []
 pinned_apps = ["kitty", "firefox", "org.gnome.Nautilus"]
+low_ram_mode = false
+
+[low_ram_options]
+animations = false
+tooltips = false
+applets = false
+high_res_icons = false
+gpu_glass = false
 
 [liquid_glass]
 refraction = 0.65
