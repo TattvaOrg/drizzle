@@ -6,8 +6,7 @@
 <img width="300" alt="drizzle" src="https://github.com/user-attachments/assets/c96aa450-bd92-4361-b2d0-0c90fb7722a5" /> 
 <img width="300" alt="drizzle-line" src="https://github.com/user-attachments/assets/3738197e-6067-476e-97b6-cc77b5938a50" /> <br>
 <img width="300" alt="drizzle-forested" src="https://github.com/user-attachments/assets/d6922039-6b2c-41a0-86ff-3d4471575887" />
-<img width="300" alt="drizzle-dark" src="https://github.com/user-attachments/assets/89aacb2d-4cc1-4376-9d74-ec277c9d991a" /> <br>
-<img width="600" alt="drizzle-low-ram" src="assets/dock-low-ram.png" />
+<img width="300" alt="drizzle-dark" src="https://github.com/user-attachments/assets/89aacb2d-4cc1-4376-9d74-ec277c9d991a" />
 
 </div>
 
@@ -65,6 +64,22 @@
  ┃
 ```
 -->
+
+## Themes & Low RAM Showcase
+
+<div align="center">
+
+| Theme | Dock Preview |
+| --- | --- |
+| **Liquid Glass** | <img width="540" alt="Liquid Glass" src="assets/theme-liquid-glass.png" /> |
+| **Liquid Glass (Inverse Glass Icons)** | <img width="540" alt="Liquid Glass Inverse Icons" src="assets/theme-glass-icons-inverse.png" /> |
+| **Blur** | <img width="540" alt="Blur" src="assets/theme-blur.png" /> |
+| **Total Dark** | <img width="540" alt="Total Dark" src="assets/theme-total-dark.png" /> |
+| **Total Light** | <img width="540" alt="Total Light" src="assets/theme-total-light.png" /> |
+| **Transparent (Border)** | <img width="540" alt="Transparent Border" src="assets/theme-transparent.png" /> |
+| **Ultra-Low RAM Mode** *(CPU `wl_shm`, ~6.8 MB PSS)* | <img width="540" alt="Ultra-Low RAM Mode" src="assets/theme-low-ram.png" /> |
+
+</div>
 
 ## Installation
 
