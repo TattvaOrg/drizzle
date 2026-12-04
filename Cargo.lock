@@ -344,9 +344,7 @@ dependencies = [
  "clap",
  "dirs",
  "glow",
- "gtk4",
  "khronos-egl",
- "libadwaita",
  "libloading",
  "png",
  "resvg",
@@ -358,6 +356,18 @@ dependencies = [
  "wayland-client",
  "wayland-egl",
  "wayland-protocols-wlr",
+]
+
+[[package]]
+name = "drizzle-gui"
+version = "0.1.0"
+dependencies = [
+ "dirs",
+ "drizzle",
+ "gtk4",
+ "libadwaita",
+ "resvg",
+ "tiny-skia",
 ]
 
 [[package]]

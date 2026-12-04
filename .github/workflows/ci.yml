@@ -58,18 +58,19 @@ jobs:
 
       - name: Check and test
         run: |
-          cargo check --locked
-          cargo test --locked
+          cargo check --workspace --locked
+          cargo test --workspace --locked
 
       - name: Build release binary
-        run: cargo build --release --locked
+        run: cargo build --release --workspace --locked
 
       - name: Package binary
         run: |
           mkdir -p dist
           cp target/release/drizzle dist/drizzle-linux-x86_64
+          cp target/release/drizzle-gui dist/drizzle-gui-linux-x86_64
           cp systemd/drizzle.service dist/drizzle.service
-          sha256sum dist/drizzle-linux-x86_64 > dist/SHA256SUMS.txt
+          sha256sum dist/drizzle-linux-x86_64 dist/drizzle-gui-linux-x86_64 > dist/SHA256SUMS.txt
 
       - name: Publish rolling dev-main release
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -77,9 +78,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           if gh release view dev-main >/dev/null 2>&1; then
-            gh release upload dev-main dist/drizzle-linux-x86_64 dist/drizzle.service dist/SHA256SUMS.txt --clobber
+            gh release upload dev-main dist/drizzle-linux-x86_64 dist/drizzle-gui-linux-x86_64 dist/drizzle.service dist/SHA256SUMS.txt --clobber
           else
-            gh release create dev-main dist/drizzle-linux-x86_64 dist/drizzle.service dist/SHA256SUMS.txt \
+            gh release create dev-main dist/drizzle-linux-x86_64 dist/drizzle-gui-linux-x86_64 dist/drizzle.service dist/SHA256SUMS.txt \
               --title "Dev Build (main)" \
               --notes "Automated rolling build from main branch." \
               --prerelease

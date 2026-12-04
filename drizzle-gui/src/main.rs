@@ -1,9 +1,9 @@
-use crate::cli;
-use crate::config::{
+use drizzle::cli;
+use drizzle::config::{
     parse_hex_color, AppletKind, BarAlignment, BarConfig, BarFilter, Config, DockPosition,
     GlassIconMode, LiquidGlassParams, ThemePreset, VisibilityMode, WindowGroupingMode,
 };
-use crate::ipc::{self, IpcCommand};
+use drizzle::ipc::{self, IpcCommand};
 use adw::prelude::*;
 use gtk4::gdk;
 use gtk4::glib;
@@ -114,7 +114,7 @@ fn register_custom_icons() {
     let _ = std::fs::write(actions.join("drizzle-motion-symbolic.svg"), SVG_MOTION);
     let _ = std::fs::write(actions.join("drizzle-system-symbolic.svg"), SVG_SYSTEM);
     let _ = std::fs::write(actions.join("drizzle-applets-symbolic.svg"), SVG_APPLETS);
-    let _ = std::fs::write(apps.join("drizzle.svg"), crate::icons::DRIZZLE_APP_ICON_SVG);
+    let _ = std::fs::write(apps.join("drizzle.svg"), drizzle::icons::DRIZZLE_APP_ICON_SVG);
 
     // Also update standard XDG hicolor icon so the dock & launcher immediately pick up the logo
     if let Some(data_home) = dirs::data_dir() {
@@ -122,7 +122,7 @@ fn register_custom_icons() {
         if std::fs::create_dir_all(&user_apps).is_ok() {
             let _ = std::fs::write(
                 user_apps.join("drizzle.svg"),
-                crate::icons::DRIZZLE_APP_ICON_SVG,
+                drizzle::icons::DRIZZLE_APP_ICON_SVG,
             );
         }
     }
@@ -1159,6 +1159,118 @@ fn build_ui(app: &adw::Application) {
     service_group.add(&status_row);
     service_group.add(&autostart_row);
 
+    let low_ram_group = adw::PreferencesGroup::builder()
+        .title("Ultra-Low RAM Mode")
+        .description("Uses CPU wl_shm rendering (no GPU/EGL) and minimal caches. Turning this off restores your previous configuration.")
+        .build();
+
+    let low_ram_switch = adw::SwitchRow::builder()
+        .title("Low RAM Mode")
+        .subtitle("Auto-configure dock for minimum memory usage")
+        .active(cfg.borrow().low_ram_mode)
+        .build();
+
+    let low_ram_revealer = gtk4::Revealer::builder()
+        .transition_type(gtk4::RevealerTransitionType::SlideDown)
+        .reveal_child(cfg.borrow().low_ram_mode)
+        .build();
+
+    let low_ram_list = gtk4::ListBox::builder()
+        .selection_mode(gtk4::SelectionMode::None)
+        .margin_top(6)
+        .build();
+    low_ram_list.add_css_class("boxed-list");
+
+    let make_opt_check = |title: &str,
+                          subtitle: &str,
+                          initial: bool,
+                          setter: fn(&mut drizzle::config::LowRamOptions, bool)| {
+        let row = adw::ActionRow::builder()
+            .title(title)
+            .subtitle(subtitle)
+            .build();
+        let check = gtk4::CheckButton::builder()
+            .active(initial)
+            .valign(gtk4::Align::Center)
+            .build();
+        row.add_prefix(&check);
+        row.set_activatable_widget(Some(&check));
+        let cfg_c = cfg.clone();
+        let to = toast_overlay.clone();
+        check.connect_toggled(move |cb| {
+            let active = cb.is_active();
+            let (enabled, options) = {
+                let mut c = cfg_c.borrow_mut();
+                setter(&mut c.low_ram_options, active);
+                let _ = c.save();
+                (c.low_ram_mode, c.low_ram_options)
+            };
+            if ipc::send_command(&IpcCommand::SetLowRam { enabled, options }).is_ok() {
+                to.add_toast(adw::Toast::new("Updated Low RAM options"));
+            }
+        });
+        row
+    };
+
+    let init_opts = cfg.borrow().low_ram_options;
+    low_ram_list.append(&make_opt_check(
+        "Hover Magnification & Bounce Animations",
+        "Keep smooth icon scaling and launch bounce active",
+        init_opts.animations,
+        |o, v| o.animations = v,
+    ));
+    low_ram_list.append(&make_opt_check(
+        "Hover Tooltips & Window Preview Popovers",
+        "Keep floating app labels and multi-window switchers",
+        init_opts.tooltips,
+        |o, v| o.tooltips = v,
+    ));
+    low_ram_list.append(&make_opt_check(
+        "Bar Applets",
+        "Keep Clock, System Monitor, and Launcher widgets",
+        init_opts.applets,
+        |o, v| o.applets = v,
+    ));
+    low_ram_list.append(&make_opt_check(
+        "High-Res Icons (128px)",
+        "Use 128px icons instead of 64px (uses more RAM)",
+        init_opts.high_res_icons,
+        |o, v| o.high_res_icons = v,
+    ));
+    low_ram_list.append(&make_opt_check(
+        "GPU / Liquid Glass & Blur",
+        "Re-enable EGL/OpenGL ES shaders and backdrop capture",
+        init_opts.gpu_glass,
+        |o, v| o.gpu_glass = v,
+    ));
+
+    low_ram_revealer.set_child(Some(&low_ram_list));
+
+    {
+        let cfg_c = cfg.clone();
+        let rev_c = low_ram_revealer.clone();
+        let to = toast_overlay.clone();
+        low_ram_switch.connect_active_notify(move |sw| {
+            let enabled = sw.is_active();
+            rev_c.set_reveal_child(enabled);
+            let options = {
+                let mut c = cfg_c.borrow_mut();
+                c.low_ram_mode = enabled;
+                let _ = c.save();
+                c.low_ram_options
+            };
+            let _ = ipc::send_command(&IpcCommand::SetLowRam { enabled, options });
+            to.add_toast(adw::Toast::new(if enabled {
+                "Low RAM Mode enabled"
+            } else {
+                "Low RAM Mode disabled — previous config restored"
+            }));
+        });
+    }
+
+    low_ram_group.add(&low_ram_switch);
+    low_ram_group.add(&low_ram_revealer);
+
     let pins_group = adw::PreferencesGroup::builder()
         .title("Pinned Applications")
         .description("Apps pinned to the selected bar.")
@@ -1299,6 +1411,7 @@ fn build_ui(app: &adw::Application) {
         });
     }
 
+    system_page.add(&low_ram_group);
     system_page.add(&service_group);
     system_page.add(&pins_group);
 
@@ -1418,7 +1531,7 @@ fn build_ui(app: &adw::Application) {
 
     let brand_box = gtk4::Box::new(Orientation::Horizontal, 10);
     brand_box.add_css_class("drizzle-brand");
-    let brand_icon = svg_image(crate::icons::DRIZZLE_APP_ICON_SVG, 34, 34, None);
+    let brand_icon = svg_image(drizzle::icons::DRIZZLE_APP_ICON_SVG, 34, 34, None);
     brand_icon.set_pixel_size(34);
     let brand_text = gtk4::Box::new(Orientation::Vertical, 1);
     brand_text.set_valign(gtk4::Align::Center);
@@ -1769,4 +1882,11 @@ fn build_ui(app: &adw::Application) {
         .build();
 
     window.present();
+}
+
+fn main() {
+    if let Err(err) = run_gui() {
+        eprintln!("drizzle-gui: {err}");
+        std::process::exit(1);
+    }
 }

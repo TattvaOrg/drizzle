@@ -214,10 +214,11 @@ install_from_release_tag() {
 
     echo "Downloading drizzle (${tag})..."
     download_file "${base_url}/drizzle-linux-x86_64" "${tmp_dir}/drizzle"
+    download_file "${base_url}/drizzle-gui-linux-x86_64" "${tmp_dir}/drizzle-gui" 2>/dev/null || true
 
     if download_file "${base_url}/SHA256SUMS.txt" "${tmp_dir}/SHA256SUMS.txt" 2>/dev/null; then
         local expected actual
-        expected="$(awk '{print $1}' "${tmp_dir}/SHA256SUMS.txt")"
+        expected="$(grep 'drizzle-linux-x86_64' "${tmp_dir}/SHA256SUMS.txt" | awk '{print $1}')"
         actual="$(sha256sum "${tmp_dir}/drizzle" | awk '{print $1}')"
         if [[ -n "${expected}" && "${expected}" != "${actual}" ]]; then
             echo "Checksum verification failed for ${tag}." >&2
@@ -226,6 +227,9 @@ install_from_release_tag() {
     fi
 
     install -m 755 "${tmp_dir}/drizzle" "${BIN_DIR}/drizzle"
+    if [[ -f "${tmp_dir}/drizzle-gui" ]]; then
+        install -m 755 "${tmp_dir}/drizzle-gui" "${BIN_DIR}/drizzle-gui"
+    fi
 
     if download_file "${base_url}/drizzle.service" "${tmp_dir}/drizzle.service" 2>/dev/null; then
         install -m 644 "${tmp_dir}/drizzle.service" "${SYSTEMD_DIR}/drizzle.service"
@@ -244,8 +248,9 @@ build_from_local_repo() {
         exit 1
     fi
     echo "Building drizzle in release mode from ${repo_dir}..."
-    cargo build --release --manifest-path "${repo_dir}/Cargo.toml"
+    cargo build --release --workspace --manifest-path "${repo_dir}/Cargo.toml"
     install -m 755 "${repo_dir}/target/release/drizzle" "${BIN_DIR}/drizzle"
+    install -m 755 "${repo_dir}/target/release/drizzle-gui" "${BIN_DIR}/drizzle-gui"
     install -m 644 "${repo_dir}/systemd/drizzle.service" "${SYSTEMD_DIR}/drizzle.service"
     install_service_and_start
 }

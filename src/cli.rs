@@ -2,7 +2,6 @@ use crate::config::{
     parse_hex_color, BarFilter, Config, DockPosition, ThemePreset, VisibilityMode,
     WindowGroupingMode,
 };
-use crate::gui;
 use crate::ipc::{self, IpcCommand};
 use crate::wayland;
 use clap::{Args, Parser, Subcommand};
@@ -113,6 +112,12 @@ pub enum Commands {
         state: String,
     },
 
+    /// Toggle ultra-low RAM mode (on or off)
+    LowRam {
+        #[arg(value_name = "ON_OR_OFF")]
+        state: String,
+    },
+
     /// Set animation speed multiplier (0.25 - 3.0)
     Speed {
         #[arg(value_name = "MULTIPLIER")]
@@ -186,7 +191,7 @@ pub fn run() -> Result<(), String> {
     };
 
     match cmd {
-        Commands::Gui => gui::run_gui(),
+        Commands::Gui => launch_gui(),
 
         Commands::Daemon => wayland::run_daemon(),
 
@@ -368,6 +373,22 @@ pub fn run() -> Result<(), String> {
             cfg.bounce_enabled = enabled;
             cfg.save()?;
             send_or_note(IpcCommand::SetBounce { enabled }, "bounce updated")
+        }
+
+        Commands::LowRam { state } => {
+            let enabled = parse_bool_flag(&state)?;
+            let mut cfg = Config::load();
+            cfg.low_ram_mode = enabled;
+            cfg.save()?;
+            let options = cfg.low_ram_options;
+            send_or_note(
+                IpcCommand::SetLowRam { enabled, options },
+                if enabled {
+                    "low RAM mode enabled"
+                } else {
+                    "low RAM mode disabled"
+                },
+            )
         }
 
         Commands::Speed { factor } => {
@@ -678,10 +699,12 @@ fn uninstall_drizzle() -> Result<(), String> {
     }
 
     if let Some(home) = dirs::home_dir() {
-        let bin = home.join(".local/bin/drizzle");
-        if bin.is_file() {
-            let _ = fs::remove_file(&bin);
-            println!("removed {}", bin.display());
+        for name in ["drizzle", "drizzle-gui"] {
+            let bin = home.join(".local/bin").join(name);
+            if bin.is_file() {
+                let _ = fs::remove_file(&bin);
+                println!("removed {}", bin.display());
+            }
         }
     }
 
@@ -690,5 +713,23 @@ fn uninstall_drizzle() -> Result<(), String> {
         "drizzle uninstalled (config preserved at {})",
         Config::config_path().display()
     );
+    Ok(())
+}
+
+fn launch_gui() -> Result<(), String> {
+    let exe = std::env::current_exe().ok();
+    let sibling = exe
+        .as_ref()
+        .and_then(|p| p.parent())
+        .map(|dir| dir.join("drizzle-gui"))
+        .filter(|p| p.is_file());
+
+    let program = sibling.unwrap_or_else(|| PathBuf::from("drizzle-gui"));
+    let status = Command::new(&program)
+        .status()
+        .map_err(|e| format!("failed to launch {}: {e}", program.display()))?;
+    if !status.success() {
+        return Err(format!("drizzle-gui exited with {status}"));
+    }
     Ok(())
 }

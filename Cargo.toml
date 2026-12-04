@@ -1,3 +1,7 @@
+[workspace]
+members = [".", "drizzle-gui"]
+default-members = [".", "drizzle-gui"]
+
 [package]
 name = "drizzle"
 version = "0.1.0"
@@ -10,9 +14,7 @@ ab_glyph = "0.2"
 clap = { version = "4.5", features = ["derive"] }
 dirs = "5.0"
 glow = "0.14"
-gtk4 = { version = "0.9", package = "gtk4" }
 khronos-egl = { version = "6.0", features = ["dynamic"] }
-libadwaita = { version = "0.7", package = "libadwaita", features = ["v1_4"] }
 libloading = "0.8"
 png = "0.17"
 resvg = "0.44"

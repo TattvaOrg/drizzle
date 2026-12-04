@@ -45,14 +45,15 @@ jobs:
             libadwaita-1-dev
 
       - name: Build release binary
-        run: cargo build --release --locked
+        run: cargo build --release --workspace --locked
 
       - name: Package release assets
         run: |
           mkdir -p dist
           cp target/release/drizzle dist/drizzle-linux-x86_64
+          cp target/release/drizzle-gui dist/drizzle-gui-linux-x86_64
           cp systemd/drizzle.service dist/drizzle.service
-          sha256sum dist/drizzle-linux-x86_64 > dist/SHA256SUMS.txt
+          sha256sum dist/drizzle-linux-x86_64 dist/drizzle-gui-linux-x86_64 > dist/SHA256SUMS.txt
 
       - name: Upload assets to GitHub Release
         env:
@@ -60,6 +61,7 @@ jobs:
         run: |
           gh release upload "${{ github.event.release.tag_name }}" \
             dist/drizzle-linux-x86_64 \
+            dist/drizzle-gui-linux-x86_64 \
             dist/drizzle.service \
             dist/SHA256SUMS.txt \
             --clobber

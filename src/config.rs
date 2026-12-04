@@ -299,6 +299,16 @@ impl Default for BarConfig {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct LowRamOptions {
+    pub animations: bool,
+    pub tooltips: bool,
+    pub applets: bool,
+    pub high_res_icons: bool,
+    pub gpu_glass: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -328,6 +338,8 @@ pub struct Config {
     pub applets: Vec<AppletKind>,
     pub pinned_apps: Vec<String>,
     pub bars: Vec<BarConfig>,
+    pub low_ram_mode: bool,
+    pub low_ram_options: LowRamOptions,
 }
 
 impl Default for Config {
@@ -359,6 +371,8 @@ impl Default for Config {
             applets: Vec::new(),
             pinned_apps: Vec::new(),
             bars: Vec::new(),
+            low_ram_mode: false,
+            low_ram_options: LowRamOptions::default(),
         }
     }
 }
@@ -433,12 +447,56 @@ impl Config {
                 applets: bar.applets.clone(),
                 pinned_apps: bar.pinned_apps.clone(),
                 bars: Vec::new(),
+                low_ram_mode: self.low_ram_mode,
+                low_ram_options: self.low_ram_options,
             });
         }
         if out.is_empty() {
             out.push(self.clone());
         }
         out
+    }
+
+    pub fn uses_gpu(&self) -> bool {
+        !self.low_ram_mode || self.low_ram_options.gpu_glass
+    }
+
+    pub fn tooltips_enabled(&self) -> bool {
+        !self.low_ram_mode || self.low_ram_options.tooltips
+    }
+
+    pub fn icon_raster_size(&self) -> u32 {
+        if self.low_ram_mode && !self.low_ram_options.high_res_icons {
+            64
+        } else {
+            128
+        }
+    }
+
+    pub fn runtime_effective_bars(&self) -> Vec<Config> {
+        let mut bars = self.effective_bars();
+        if !self.low_ram_mode {
+            return bars;
+        }
+        for cfg in &mut bars {
+            if !self.low_ram_options.gpu_glass {
+                if matches!(
+                    cfg.theme,
+                    ThemePreset::Liquid | ThemePreset::LiquidGlass | ThemePreset::Blur
+                ) {
+                    cfg.theme = ThemePreset::TotalDark;
+                }
+                cfg.glass_icon_mode = GlassIconMode::Off;
+            }
+            if !self.low_ram_options.animations {
+                cfg.magnification_enabled = false;
+                cfg.bounce_enabled = false;
+            }
+            if !self.low_ram_options.applets {
+                cfg.applets.clear();
+            }
+        }
+        bars
     }
 
     pub fn config_dir() -> PathBuf {
@@ -607,5 +665,60 @@ impl ThemePreset {
                 is_glass: 0.0,
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn low_ram_mode_overrides_runtime_without_mutating_saved_config() {
+        let mut cfg = Config::default();
+        cfg.theme = ThemePreset::LiquidGlass;
+        cfg.glass_icon_mode = GlassIconMode::Normal;
+        cfg.magnification_enabled = true;
+        cfg.bounce_enabled = true;
+        cfg.applets = vec![AppletKind::Clock, AppletKind::SystemMonitor];
+
+        // Normal mode: preserves everything
+        assert!(cfg.uses_gpu());
+        assert!(cfg.tooltips_enabled());
+        assert_eq!(cfg.icon_raster_size(), 128);
+        let normal = cfg.runtime_effective_bars();
+        assert_eq!(normal[0].theme, ThemePreset::LiquidGlass);
+        assert!(normal[0].magnification_enabled);
+        assert_eq!(normal[0].applets.len(), 2);
+
+        // Enable Low RAM Mode with all options off
+        cfg.low_ram_mode = true;
+        assert!(!cfg.uses_gpu());
+        assert!(!cfg.tooltips_enabled());
+        assert_eq!(cfg.icon_raster_size(), 64);
+        let low = cfg.runtime_effective_bars();
+        assert_eq!(low[0].theme, ThemePreset::TotalDark);
+        assert_eq!(low[0].glass_icon_mode, GlassIconMode::Off);
+        assert!(!low[0].magnification_enabled);
+        assert!(!low[0].bounce_enabled);
+        assert!(low[0].applets.is_empty());
+
+        // Original config fields remain intact for restoration
+        assert_eq!(cfg.theme, ThemePreset::LiquidGlass);
+        assert!(cfg.magnification_enabled);
+        assert_eq!(cfg.applets.len(), 2);
+
+        // Selective checkboxes re-enable individual features
+        cfg.low_ram_options.animations = true;
+        cfg.low_ram_options.tooltips = true;
+        cfg.low_ram_options.applets = true;
+        cfg.low_ram_options.high_res_icons = true;
+        cfg.low_ram_options.gpu_glass = true;
+        assert!(cfg.uses_gpu());
+        assert!(cfg.tooltips_enabled());
+        assert_eq!(cfg.icon_raster_size(), 128);
+        let custom = cfg.runtime_effective_bars();
+        assert_eq!(custom[0].theme, ThemePreset::LiquidGlass);
+        assert!(custom[0].magnification_enabled);
+        assert_eq!(custom[0].applets.len(), 2);
     }
 }
