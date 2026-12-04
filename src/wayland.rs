@@ -3,6 +3,7 @@ use crate::dock::DockState;
 use crate::ipc::{self, IpcCommand, IpcResponse};
 use crate::niri;
 use crate::renderer::Renderer;
+use crate::shm_renderer::ShmRenderer;
 use khronos_egl as egl;
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState, Region};
 use smithay_client_toolkit::delegate_compositor;
@@ -40,6 +41,19 @@ use wayland_protocols_wlr::screencopy::v1::client::{
 
 const BTN_LEFT: u32 = 0x110;
 const BTN_RIGHT: u32 = 0x111;
+
+#[cfg(target_env = "gnu")]
+fn trim_heap() {
+    extern "C" {
+        fn malloc_trim(pad: usize) -> i32;
+    }
+    unsafe {
+        malloc_trim(0);
+    }
+}
+
+#[cfg(not(target_env = "gnu"))]
+fn trim_heap() {}
 
 struct EglContext {
     egl: egl::DynamicInstance<egl::EGL1_4>,
@@ -200,6 +214,8 @@ struct BarInstance {
     current_position: DockPosition,
     egl: Option<EglContext>,
     renderer: Option<Renderer>,
+    shm_pool: Option<SlotPool>,
+    shm_renderer: Option<ShmRenderer>,
     dock: DockState,
     configured: bool,
     frame_pending: bool,
@@ -256,6 +272,8 @@ impl BarInstance {
             current_position: init_pos,
             egl: None,
             renderer: None,
+            shm_pool: None,
+            shm_renderer: None,
             dock,
             configured: false,
             frame_pending: false,
@@ -285,6 +303,7 @@ impl BarInstance {
         self.current_position = pos;
         self.renderer = None;
         self.egl = None;
+        self.shm_renderer = None;
         self.configured = false;
         self.frame_pending = false;
         self.last_input_rect = (0, 0, 0, 0);
@@ -358,15 +377,27 @@ impl BarInstance {
         }
     }
 
-    fn ensure_egl(&mut self, conn: &Connection) -> Result<(), String> {
-        if self.configured && self.egl.is_none() {
-            let w = self.dock.surface_width as i32;
-            let h = self.dock.surface_height as i32;
-            let egl = EglContext::new(conn, self.layer.wl_surface(), w, h)?;
-            let gl = unsafe { glow::Context::from_loader_function(|s| egl.get_proc_address(s)) };
-            let renderer = unsafe { Renderer::new(gl)? };
-            self.egl = Some(egl);
-            self.renderer = Some(renderer);
+    fn ensure_backend(&mut self, conn: &Connection, shm: &Shm) -> Result<(), String> {
+        if !self.configured {
+            return Ok(());
+        }
+        if self.dock.config.uses_gpu() {
+            if self.egl.is_none() {
+                let w = self.dock.surface_width as i32;
+                let h = self.dock.surface_height as i32;
+                let egl = EglContext::new(conn, self.layer.wl_surface(), w, h)?;
+                let gl = unsafe { glow::Context::from_loader_function(|s| egl.get_proc_address(s)) };
+                let renderer = unsafe { Renderer::new(gl)? };
+                self.egl = Some(egl);
+                self.renderer = Some(renderer);
+            }
+        } else if self.shm_renderer.is_none() {
+            let w = (self.dock.surface_width as usize).max(1);
+            let h = (self.dock.surface_height as usize).max(1);
+            let pool = SlotPool::new((w * h * 4).max(4096), shm)
+                .map_err(|e| format!("wl_shm SlotPool failed: {e}"))?;
+            self.shm_pool = Some(pool);
+            self.shm_renderer = Some(ShmRenderer::new());
         }
         Ok(())
     }
@@ -381,15 +412,29 @@ impl BarInstance {
 
         if let (Some(egl), Some(renderer)) = (&self.egl, &mut self.renderer) {
             egl.make_current();
-            unsafe {
-                self.dock.render(renderer);
-            }
+            self.dock.render(renderer);
             self.layer
                 .wl_surface()
                 .frame(qh, self.layer.wl_surface().clone());
             self.frame_pending = true;
             egl.swap_buffers();
             self.layer.commit();
+        } else if let (Some(pool), Some(shm_renderer)) = (&mut self.shm_pool, &mut self.shm_renderer) {
+            self.dock.render(shm_renderer);
+            let w = (self.dock.surface_width as i32).max(1);
+            let h = (self.dock.surface_height as i32).max(1);
+            let stride = w * 4;
+            if let Ok((buffer, canvas)) = pool.create_buffer(w, h, stride, wl_shm::Format::Argb8888)
+            {
+                shm_renderer.copy_to_argb8888(canvas, stride as usize);
+                let surface = self.layer.wl_surface();
+                if buffer.attach_to(surface).is_ok() {
+                    surface.damage_buffer(0, 0, w, h);
+                    surface.frame(qh, surface.clone());
+                    self.frame_pending = true;
+                    surface.commit();
+                }
+            }
         }
         self.need_redraw = still_animating;
     }
@@ -410,12 +455,13 @@ struct App {
     bars: Vec<BarInstance>,
     active_pointer_bar: Option<usize>,
     should_quit: bool,
+    reexec_daemon: bool,
     scale_factor: i32,
 }
 
 impl App {
     fn sync_bars_from_config(&mut self, qh: &QueueHandle<Self>) {
-        let effective = self.root_config.effective_bars();
+        let effective = self.root_config.runtime_effective_bars();
         if effective.len() != self.bars.len() {
             self.bars.clear();
             self.active_pointer_bar = None;
@@ -649,9 +695,50 @@ impl App {
                     config: None,
                 }
             }
+            IpcCommand::SetLowRam { enabled, options } => {
+                let was_gpu = self.root_config.uses_gpu();
+                let prev_icon_size = self.root_config.icon_raster_size();
+                self.root_config.low_ram_mode = enabled;
+                self.root_config.low_ram_options = options;
+                let _ = self.root_config.save();
+                let now_gpu = self.root_config.uses_gpu();
+                let new_icon_size = self.root_config.icon_raster_size();
+                if was_gpu != now_gpu {
+                    self.reexec_daemon = true;
+                } else {
+                    self.sync_bars_from_config(qh);
+                    if prev_icon_size != new_icon_size {
+                        for bar in &mut self.bars {
+                            bar.dock.clear_icon_cache();
+                        }
+                    }
+                    trim_heap();
+                }
+                IpcResponse {
+                    ok: true,
+                    message: if enabled {
+                        "low RAM mode enabled".to_string()
+                    } else {
+                        "low RAM mode disabled".to_string()
+                    },
+                    config: None,
+                }
+            }
             IpcCommand::Reload => {
+                let was_gpu = self.root_config.uses_gpu();
+                let prev_icon_size = self.root_config.icon_raster_size();
                 self.root_config = Config::load();
-                self.sync_bars_from_config(qh);
+                if was_gpu != self.root_config.uses_gpu() {
+                    self.reexec_daemon = true;
+                } else {
+                    self.sync_bars_from_config(qh);
+                    if prev_icon_size != self.root_config.icon_raster_size() {
+                        for bar in &mut self.bars {
+                            bar.dock.clear_icon_cache();
+                        }
+                    }
+                    trim_heap();
+                }
                 IpcResponse {
                     ok: true,
                     message: "reloaded config".to_string(),
@@ -688,10 +775,14 @@ impl App {
                 }
             }
             bar.need_redraw = true;
+            trim_heap();
         }
     }
 
     fn maybe_capture_backdrops(&mut self, qh: &QueueHandle<Self>) {
+        if !self.root_config.uses_gpu() {
+            return;
+        }
         let Some(mgr) = &self.screencopy else {
             return;
         };
@@ -789,7 +880,7 @@ pub fn run_daemon() -> Result<(), String> {
     niri::start_event_stream(niri_tx);
 
     let root_config = Config::load();
-    let effective = root_config.effective_bars();
+    let effective = root_config.runtime_effective_bars();
     let mut bars = Vec::with_capacity(effective.len());
     for (idx, cfg) in effective.into_iter().enumerate() {
         bars.push(BarInstance::new(
@@ -815,6 +906,7 @@ pub fn run_daemon() -> Result<(), String> {
         bars,
         active_pointer_bar: None,
         should_quit: false,
+        reexec_daemon: false,
         scale_factor: 1,
     };
 
@@ -824,6 +916,7 @@ pub fn run_daemon() -> Result<(), String> {
         .insert(event_loop.handle())
         .map_err(|e| format!("WaylandSource insert failed: {e}"))?;
 
+    let mut did_initial_trim = false;
     loop {
         let any_need = app.bars.iter().any(|b| b.need_redraw);
         let any_ready = app.bars.iter().any(|b| b.need_redraw && !b.frame_pending);
@@ -849,22 +942,33 @@ pub fn run_daemon() -> Result<(), String> {
             app.handle_ipc(cmd, stream, &qh);
         }
 
-        if app.should_quit {
+        if app.should_quit || app.reexec_daemon {
             break;
         }
 
         let conn_ref = app.conn.clone();
         for bar in &mut app.bars {
-            bar.ensure_egl(&conn_ref)?;
+            bar.ensure_backend(&conn_ref, &app.shm)?;
             if bar.need_redraw && !bar.frame_pending {
                 bar.draw(&app.compositor_state, &qh);
             }
+        }
+        if !did_initial_trim && app.bars.iter().all(|b| b.configured) {
+            did_initial_trim = true;
+            trim_heap();
         }
 
         app.maybe_capture_backdrops(&qh);
     }
 
     let _ = std::fs::remove_file(ipc::socket_path());
+    if app.reexec_daemon {
+        use std::os::unix::process::CommandExt;
+        if let Ok(exe) = std::env::current_exe() {
+            let err = std::process::Command::new(exe).arg("daemon").exec();
+            return Err(format!("failed to re-exec daemon: {err}"));
+        }
+    }
     Ok(())
 }
 

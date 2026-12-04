@@ -1,12 +1,12 @@
 use crate::animation::{damp, gaussian_magnify, launch_bounce_offset, Spring};
 use crate::config::{
-    parse_hex_color, AppletKind, BarAlignment, BarFilter, Config, DockPosition, GlassIconMode,
+    parse_hex_color, AppletKind, BarAlignment, BarFilter, Config, DockPosition,
     LiquidGlassParams, ThemePreset, VisibilityMode, WindowGroupingMode,
 };
 use crate::desktop::DesktopIndex;
 use crate::icons::{IconImage, IconLoader};
 use crate::niri::{self, NiriEvent, NiriWindow, NiriWorkspace};
-use crate::renderer::Renderer;
+use crate::renderer::DockRenderer;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -434,7 +434,8 @@ impl DockState {
         );
 
         if !self.loaded_icons.contains_key(&icon_key) {
-            let img = self.icons.load_icon(icon_name.as_deref(), app_id);
+            let raster_size = self.config.icon_raster_size();
+            let img = self.icons.load_icon_sized(icon_name.as_deref(), app_id, raster_size);
             self.loaded_icons.insert(icon_key.clone(), img);
         }
 
@@ -1410,7 +1411,12 @@ impl DockState {
         }
     }
 
-    pub unsafe fn render(&mut self, renderer: &mut Renderer) {
+    pub fn clear_icon_cache(&mut self) {
+        self.loaded_icons.clear();
+        self.rebuild_items();
+    }
+
+    pub fn render<R: DockRenderer>(&mut self, renderer: &mut R) {
         let vp = (self.surface_width, self.surface_height);
         renderer.begin_frame(vp.0 as i32, vp.1 as i32);
 
@@ -1541,29 +1547,14 @@ impl DockState {
 
             let w = icon_size * item.scale;
             if let Some(img) = self.loaded_icons.get(&item.icon_key) {
-                let tex = renderer.ensure_icon_texture(&item.icon_key, img);
-                match self.config.glass_icon_mode {
-                    GlassIconMode::Off => renderer.draw_texture(
-                        vp,
-                        [item.draw_x, item.draw_y, w, w],
-                        tex,
-                        [1.0, 1.0, 1.0, 1.0],
-                    ),
-                    GlassIconMode::Normal => renderer.draw_glass_icon(
-                        vp,
-                        [item.draw_x, item.draw_y, w, w],
-                        tex,
-                        [1.0, 1.0, 1.0, 1.0],
-                        false,
-                    ),
-                    GlassIconMode::Inverse => renderer.draw_glass_icon(
-                        vp,
-                        [item.draw_x, item.draw_y, w, w],
-                        tex,
-                        [1.0, 1.0, 1.0, 1.0],
-                        true,
-                    ),
-                }
+                renderer.draw_icon(
+                    vp,
+                    [item.draw_x, item.draw_y, w, w],
+                    &item.icon_key,
+                    img,
+                    [1.0, 1.0, 1.0, 1.0],
+                    self.config.glass_icon_mode,
+                );
             }
 
             if !item.window_ids.is_empty() {
@@ -1703,7 +1694,7 @@ impl DockState {
         }
 
         // Floating glass tooltip pill above/beside hovered icon
-        if self.tooltip_alpha > 0.02 {
+        if self.config.tooltips_enabled() && self.tooltip_alpha > 0.02 {
             if let Some(idx) = self.hovered_index {
                 let item = &self.items[idx];
                 let (tw, th) = renderer.measure_text(&item.display_name, 13.0);
@@ -1777,7 +1768,8 @@ impl DockState {
         }
 
         // Hover multi-window switcher popover
-        if let Some(sw) = &self.window_switcher {
+        if self.config.tooltips_enabled() {
+            if let Some(sw) = &self.window_switcher {
             let mut sw_colors = colors;
             sw_colors.bg = colors.menu_bg;
             sw_colors.bg_top = colors.menu_bg;
@@ -1839,6 +1831,7 @@ impl DockState {
                     false,
                 );
             }
+        }
         }
 
         // Right-click context menu

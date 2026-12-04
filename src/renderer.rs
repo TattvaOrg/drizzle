@@ -1,4 +1,4 @@
-use crate::config::{LiquidGlassParams, ThemeColors};
+use crate::config::{GlassIconMode, LiquidGlassParams, ThemeColors};
 use crate::icons::IconImage;
 use ab_glyph::{Font, FontArc, PxScale, ScaleFont};
 use glow::HasContext;
@@ -298,6 +298,48 @@ void main() {
 }
 "#;
 
+pub trait DockRenderer {
+    fn begin_frame(&mut self, width: i32, height: i32);
+    fn draw_glass_pill(
+        &mut self,
+        viewport: (f32, f32),
+        rect: [f32; 4],
+        radius: f32,
+        pad: f32,
+        colors: &ThemeColors,
+        glass: &LiquidGlassParams,
+        is_vertical: bool,
+        pointer: Option<(f32, f32)>,
+    );
+    fn draw_solid_round_rect(
+        &mut self,
+        viewport: (f32, f32),
+        rect: [f32; 4],
+        radius: f32,
+        color: [f32; 4],
+    );
+    fn draw_icon(
+        &mut self,
+        viewport: (f32, f32),
+        rect: [f32; 4],
+        key: &str,
+        img: &IconImage,
+        tint: [f32; 4],
+        glass_mode: GlassIconMode,
+    );
+    fn measure_text(&mut self, text: &str, px_size: f32) -> (f32, f32);
+    fn draw_text(
+        &mut self,
+        viewport: (f32, f32),
+        text: &str,
+        center_x: f32,
+        center_y: f32,
+        px_size: f32,
+        color: [f32; 4],
+        left_aligned: bool,
+    ) -> (f32, f32);
+}
+
 pub struct TextTexture {
     pub tex: glow::Texture,
     pub width: f32,
@@ -542,6 +584,11 @@ impl Renderer {
     ) -> (f32, f32) {
         let key = format!("{text}@{px_size:.1}");
         if !self.text_textures.contains_key(&key) {
+            if self.text_textures.len() >= 48 {
+                for (_, old) in self.text_textures.drain() {
+                    self.gl.delete_texture(old.tex);
+                }
+            }
             if let Some(tt) = self.rasterize_text(text, px_size) {
                 self.text_textures.insert(key.clone(), tt);
             } else {
@@ -669,6 +716,99 @@ impl Renderer {
     }
 }
 
+impl DockRenderer for Renderer {
+    fn begin_frame(&mut self, width: i32, height: i32) {
+        unsafe { Renderer::begin_frame(self, width, height) }
+    }
+
+    fn draw_glass_pill(
+        &mut self,
+        viewport: (f32, f32),
+        rect: [f32; 4],
+        radius: f32,
+        pad: f32,
+        colors: &ThemeColors,
+        glass: &LiquidGlassParams,
+        is_vertical: bool,
+        pointer: Option<(f32, f32)>,
+    ) {
+        unsafe {
+            Renderer::draw_glass_pill(
+                self,
+                viewport,
+                rect,
+                radius,
+                pad,
+                colors,
+                glass,
+                is_vertical,
+                pointer,
+            )
+        }
+    }
+
+    fn draw_solid_round_rect(
+        &mut self,
+        viewport: (f32, f32),
+        rect: [f32; 4],
+        radius: f32,
+        color: [f32; 4],
+    ) {
+        unsafe { Renderer::draw_solid_round_rect(self, viewport, rect, radius, color) }
+    }
+
+    fn draw_icon(
+        &mut self,
+        viewport: (f32, f32),
+        rect: [f32; 4],
+        key: &str,
+        img: &IconImage,
+        tint: [f32; 4],
+        glass_mode: GlassIconMode,
+    ) {
+        unsafe {
+            let tex = Renderer::ensure_icon_texture(self, key, img);
+            match glass_mode {
+                GlassIconMode::Off => Renderer::draw_texture(self, viewport, rect, tex, tint),
+                GlassIconMode::Normal => {
+                    Renderer::draw_glass_icon(self, viewport, rect, tex, tint, false)
+                }
+                GlassIconMode::Inverse => {
+                    Renderer::draw_glass_icon(self, viewport, rect, tex, tint, true)
+                }
+            }
+        }
+    }
+
+    fn measure_text(&mut self, text: &str, px_size: f32) -> (f32, f32) {
+        Renderer::measure_text(self, text, px_size)
+    }
+
+    fn draw_text(
+        &mut self,
+        viewport: (f32, f32),
+        text: &str,
+        center_x: f32,
+        center_y: f32,
+        px_size: f32,
+        color: [f32; 4],
+        left_aligned: bool,
+    ) -> (f32, f32) {
+        unsafe {
+            Renderer::draw_text(
+                self,
+                viewport,
+                text,
+                center_x,
+                center_y,
+                px_size,
+                color,
+                left_aligned,
+            )
+        }
+    }
+}
+
 unsafe fn upload_rgba_texture(gl: &glow::Context, w: u32, h: u32, rgba: &[u8]) -> glow::Texture {
     let tex = gl.create_texture().expect("create_texture");
     gl.bind_texture(glow::TEXTURE_2D, Some(tex));
@@ -743,7 +883,7 @@ unsafe fn compile_program(
     Ok(prog)
 }
 
-fn load_system_font() -> Option<FontArc> {
+pub(crate) fn load_system_font() -> Option<FontArc> {
     if let Ok(output) = Command::new("fc-match")
         .args(["-f", "%{file}\n", "sans-serif"])
         .output()

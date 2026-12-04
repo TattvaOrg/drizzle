@@ -1,5 +1,6 @@
 use crate::config::{
-    Config, DockPosition, LiquidGlassParams, ThemePreset, VisibilityMode, WindowGroupingMode,
+    Config, DockPosition, LiquidGlassParams, LowRamOptions, ThemePreset, VisibilityMode,
+    WindowGroupingMode,
 };
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -23,6 +24,7 @@ pub enum IpcCommand {
     SetBounce { enabled: bool },
     SetAnimationSpeed { speed: f32 },
     SetLiquidGlass { bar_index: usize, params: LiquidGlassParams },
+    SetLowRam { enabled: bool, options: LowRamOptions },
     Pin { app_id: String },
     Unpin { app_id: String },
     Reload,

@@ -1,0 +1,11 @@
+pub mod animation;
+pub mod cli;
+pub mod config;
+pub mod desktop;
+pub mod dock;
+pub mod icons;
+pub mod ipc;
+pub mod niri;
+pub mod renderer;
+pub mod shm_renderer;
+pub mod wayland;

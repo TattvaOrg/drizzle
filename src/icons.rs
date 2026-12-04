@@ -58,12 +58,22 @@ impl IconLoader {
     }
 
     pub fn load_icon(&mut self, icon_name: Option<&str>, app_id: &str) -> IconImage {
+        self.load_icon_sized(icon_name, app_id, ICON_RASTER_SIZE)
+    }
+
+    pub fn load_icon_sized(
+        &mut self,
+        icon_name: Option<&str>,
+        app_id: &str,
+        raster_size: u32,
+    ) -> IconImage {
+        let raster_size = raster_size.clamp(32, 256);
         if app_id.eq_ignore_ascii_case("org.tattva.drizzle.Settings")
             || app_id.eq_ignore_ascii_case("drizzle-settings")
             || app_id.eq_ignore_ascii_case("drizzle")
             || icon_name.is_some_and(|n| n.eq_ignore_ascii_case("drizzle"))
         {
-            if let Some(img) = decode_svg_bytes(DRIZZLE_APP_ICON_SVG.as_bytes()) {
+            if let Some(img) = decode_svg_bytes(DRIZZLE_APP_ICON_SVG.as_bytes(), raster_size) {
                 return img;
             }
         }
@@ -75,7 +85,7 @@ impl IconLoader {
 
         for candidate in candidates {
             if let Some(path) = self.find_icon_path(candidate) {
-                if let Some(img) = decode_icon_file(&path) {
+                if let Some(img) = decode_icon_file(&path, raster_size) {
                     return img;
                 }
             }
@@ -165,33 +175,33 @@ fn detect_gtk_icon_theme() -> Option<String> {
     None
 }
 
-fn decode_icon_file(path: &Path) -> Option<IconImage> {
+fn decode_icon_file(path: &Path, raster_size: u32) -> Option<IconImage> {
     let ext = path
         .extension()
         .and_then(|s| s.to_str())
         .map(|s| s.to_ascii_lowercase())?;
     match ext.as_str() {
-        "svg" | "svgz" => decode_svg(path),
-        "png" => decode_png(path),
+        "svg" | "svgz" => decode_svg(path, raster_size),
+        "png" => decode_png(path, raster_size),
         _ => None,
     }
 }
 
-fn decode_svg(path: &Path) -> Option<IconImage> {
+fn decode_svg(path: &Path, raster_size: u32) -> Option<IconImage> {
     let data = fs::read(path).ok()?;
-    decode_svg_bytes(&data)
+    decode_svg_bytes(&data, raster_size)
 }
 
-fn decode_svg_bytes(data: &[u8]) -> Option<IconImage> {
+fn decode_svg_bytes(data: &[u8], raster_size: u32) -> Option<IconImage> {
     let opt = resvg::usvg::Options::default();
     let tree = resvg::usvg::Tree::from_data(data, &opt).ok()?;
     let size = tree.size();
-    let mut pixmap = Pixmap::new(ICON_RASTER_SIZE, ICON_RASTER_SIZE)?;
-    let sx = ICON_RASTER_SIZE as f32 / size.width().max(1.0);
-    let sy = ICON_RASTER_SIZE as f32 / size.height().max(1.0);
+    let mut pixmap = Pixmap::new(raster_size, raster_size)?;
+    let sx = raster_size as f32 / size.width().max(1.0);
+    let sy = raster_size as f32 / size.height().max(1.0);
     let scale = sx.min(sy);
-    let tx = (ICON_RASTER_SIZE as f32 - size.width() * scale) * 0.5;
-    let ty = (ICON_RASTER_SIZE as f32 - size.height() * scale) * 0.5;
+    let tx = (raster_size as f32 - size.width() * scale) * 0.5;
+    let ty = (raster_size as f32 - size.height() * scale) * 0.5;
     let transform = Transform::from_scale(scale, scale).post_translate(tx, ty);
     resvg::render(&tree, transform, &mut pixmap.as_mut());
 
@@ -207,13 +217,13 @@ fn decode_svg_bytes(data: &[u8]) -> Option<IconImage> {
     }
 
     Some(IconImage {
-        width: ICON_RASTER_SIZE,
-        height: ICON_RASTER_SIZE,
+        width: raster_size,
+        height: raster_size,
         rgba,
     })
 }
 
-fn decode_png(path: &Path) -> Option<IconImage> {
+fn decode_png(path: &Path, max_size: u32) -> Option<IconImage> {
     let file = fs::File::open(path).ok()?;
     let mut decoder = png::Decoder::new(file);
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
@@ -247,6 +257,35 @@ fn decode_png(path: &Path) -> Option<IconImage> {
         }
         png::ColorType::Indexed => return None,
     };
+
+    if info.width > max_size || info.height > max_size {
+        if let Some(src_pm) =
+            tiny_skia::Pixmap::from_vec(rgba.clone(), tiny_skia::IntSize::from_wh(info.width, info.height)?)
+        {
+            let mut dst = Pixmap::new(max_size, max_size)?;
+            let sx = max_size as f32 / info.width as f32;
+            let sy = max_size as f32 / info.height as f32;
+            let scale = sx.min(sy);
+            let tx = (max_size as f32 - info.width as f32 * scale) * 0.5;
+            let ty = (max_size as f32 - info.height as f32 * scale) * 0.5;
+            dst.draw_pixmap(
+                0,
+                0,
+                src_pm.as_ref(),
+                &tiny_skia::PixmapPaint {
+                    quality: tiny_skia::FilterQuality::Bilinear,
+                    ..Default::default()
+                },
+                Transform::from_scale(scale, scale).post_translate(tx, ty),
+                None,
+            );
+            return Some(IconImage {
+                width: max_size,
+                height: max_size,
+                rgba: dst.take(),
+            });
+        }
+    }
 
     Some(IconImage {
         width: info.width,
