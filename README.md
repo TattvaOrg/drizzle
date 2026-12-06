@@ -262,7 +262,3 @@ rim = 0.85
 roundness = 0.95
 glass_icons = false
 ```
-
-## License
-
-MIT
